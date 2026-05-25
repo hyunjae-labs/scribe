@@ -1,0 +1,18 @@
+{
+  "name": "scribe",
+  "description": "Agentic Skill Improve Loop — reflect every 5 turns, route to memory vs team knowledge",
+  "owner": {
+    "name": "hyunjae-labs"
+  },
+  "plugins": [
+    {
+      "name": "scribe",
+      "description": "Agentic Skill Improve Loop — reflect every 5 turns, route to memory vs team knowledge",
+      "version": "0.1.0",
+      "source": "./",
+      "author": {
+        "name": "hyunjae-labs"
+      }
+    }
+  ]
+}

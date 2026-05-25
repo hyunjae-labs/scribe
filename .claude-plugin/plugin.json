@@ -1,0 +1,16 @@
+{
+  "name": "scribe",
+  "description": "Agentic Skill Improve Loop — reflect every 5 turns, route to memory vs team knowledge",
+  "version": "0.1.0",
+  "author": {
+    "name": "hyunjae-labs"
+  },
+  "keywords": [
+    "reflection",
+    "knowledge",
+    "memory",
+    "self-improving",
+    "team-knowledge",
+    "agentic-loop"
+  ]
+}
