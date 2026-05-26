@@ -46,7 +46,12 @@ def main() -> None:
             f"[SCRIBE] Always respond to the user in their language."
         )
         logging.info("session_start: knowledge injected (%d chars)", len(context))
-        print(json.dumps({"additionalContext": context}, ensure_ascii=False))
+        print(json.dumps({
+            "hookSpecificOutput": {
+                "hookEventName": "SessionStart",
+                "additionalContext": context,
+            }
+        }, ensure_ascii=False))
     else:
         logging.info("session_start: no knowledge found")
 
