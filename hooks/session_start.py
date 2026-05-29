@@ -1,7 +1,11 @@
-"""SessionStart hook — inject team knowledge + reset turn_count.
+"""SessionStart hook — reset turn_count. (Knowledge injection DISABLED, v0.1.2.)
 
 Memory: handled by Claude Code auto-memory (personal).
-Knowledge: team domain know-how, injected here for all team members.
+Knowledge: previously bulk-injected here, but that grew unbounded (~200KB+) and
+front-loaded too much context at every session start. Knowledge is now meant to
+be pulled on demand via an LLM-wiki catalog/index (e.g. docs/INDEX.md), not pushed
+in full. The startup injection is commented out below (preserved for easy re-enable);
+the Stop-hook reflection that RECORDS knowledge is unchanged.
 """
 import json
 import logging
@@ -37,23 +41,29 @@ def main() -> None:
     except Exception:
         pass
 
-    knowledge = build_knowledge_context()
-    if knowledge:
-        context = (
-            f"## Team Knowledge\n\n"
-            f"{knowledge}\n\n"
-            f"---\n"
-            f"[SCRIBE] Always respond to the user in their language."
-        )
-        logging.info("session_start: knowledge injected (%d chars)", len(context))
-        print(json.dumps({
-            "hookSpecificOutput": {
-                "hookEventName": "SessionStart",
-                "additionalContext": context,
-            }
-        }, ensure_ascii=False))
-    else:
-        logging.info("session_start: no knowledge found")
+    # --- SessionStart knowledge injection DISABLED (v0.1.2) ---
+    # Bulk-injecting all knowledge at session start front-loaded too much context.
+    # Knowledge is now accessed on demand via an LLM-wiki catalog (e.g. docs/INDEX.md):
+    # pull-on-demand, not push-everything. Commented out (NOT deleted) for easy
+    # re-enable; build_knowledge_context() is kept above for the same reason.
+    logging.info("session_start: knowledge injection disabled (LLM-wiki pull-on-demand)")
+    # knowledge = build_knowledge_context()
+    # if knowledge:
+    #     context = (
+    #         f"## Team Knowledge\n\n"
+    #         f"{knowledge}\n\n"
+    #         f"---\n"
+    #         f"[SCRIBE] Always respond to the user in their language."
+    #     )
+    #     logging.info("session_start: knowledge injected (%d chars)", len(context))
+    #     print(json.dumps({
+    #         "hookSpecificOutput": {
+    #             "hookEventName": "SessionStart",
+    #             "additionalContext": context,
+    #         }
+    #     }, ensure_ascii=False))
+    # else:
+    #     logging.info("session_start: no knowledge found")
 
     sys.exit(0)
 
