@@ -19,21 +19,33 @@ REVIEW_INTERVAL = 10
 def _build_prompt() -> str:
     today = date.today().isoformat()
     return f"""\
-[SCRIBE] Reflect on this response (respond in the user's language). Today: {today}
+[SCRIBE] Reflect on the last turns (respond in the user's language). Today: {today}
 
-Route to the right place — do NOT duplicate between memory and knowledge:
+Route each finding to one place — do NOT duplicate, link instead:
 
 → Claude Code MEMORY (personal, auto-managed):
-  - User corrected your personal approach or behavior
+  - User corrected how you work, report or ask
   - User preferences or working style you observed
-  - Project context, goals, or decisions specific to this session
+  - Project context not derivable from code or docs
 
-→ Team KNOWLEDGE `{KNOWLEDGE_DIR}` (shared via git, injected at session start):
+→ Project KNOWLEDGE (git): the folders the project's CLAUDE.md or AGENTS.md
+  names for records; default `{KNOWLEDGE_DIR}`.
   - Domain pitfalls the whole team will hit (non-obvious, not in docs)
   - Techniques that save significant time
   - Architectural decisions worth explaining to future team members
+  Not injected at session start: a note is read only when someone searches.
+  If every session must know it, also add one line to CLAUDE.md (and AGENTS.md)
+  that points to it.
 
-If anything fits → ask the user first, then run /scribe-review.
+→ TEST: a technical mistake that recurred although a note existed
+  → a repo test that fails on the pattern, plus the note and the CLAUDE.md line.
+
+→ SKILL FILE: a skill gave a wrong result and a better way was found
+  → fix that skill's SKILL.md.
+
+If anything fits → run /scribe-review. Ask the user first, unless the user or
+the project instructions say records need no approval; then write and report
+in one line.
 If nothing → respond "Nothing to record." only."""
 
 

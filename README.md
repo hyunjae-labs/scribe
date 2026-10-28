@@ -1,6 +1,6 @@
 # scribe
 
-**Agentic Skill Improve Loop** — Claude Code plugin that reflects on every 10th response and routes new findings to the right place: personal Memory or team Knowledge.
+**Agentic Skill Improve Loop** — Claude Code plugin that reflects on every 10th response and routes new findings to the right place: personal Memory, project Knowledge, a one-line CLAUDE.md pointer, a repo test, or a skill fix.
 
 Inspired by ASIL (Agentic Skill Improve Loop). 1:1 fork with `.asil/` → `.scribe/` renaming.
 
@@ -10,9 +10,9 @@ Inspired by ASIL (Agentic Skill Improve Loop). 1:1 fork with `.asil/` → `.scri
 
 Two hooks, one skill:
 
-1. **SessionStart hook** — Reads every `.md` file in `<project>/.scribe/knowledge/` and injects them into Claude's context. Team knowledge is shared via git; every teammate starts the session with the same baseline.
-2. **Stop hook** — Counts turns. Every 10th turn, injects a `[SCRIBE] Reflect...` prompt asking Claude to decide whether anything from the last few turns belongs in personal Memory or team Knowledge. If nothing fits → Claude responds `"Nothing to record."` and moves on.
-3. **`/scribe-review` skill** — Triggered by the reflect prompt (or invoked manually). Checks existing knowledge for staleness first, then routes new content with strict deduplication rules between Memory and Knowledge.
+1. **SessionStart hook** — Resets the turn counter. Knowledge injection is disabled since 0.1.2: injecting every note grew past 200KB and front-loaded every session, so notes are found on demand (search, or the project's own index). What every session must know goes into CLAUDE.md as one line.
+2. **Stop hook** — Counts turns. Every 10th turn, injects a `[SCRIBE] Reflect...` prompt asking Claude whether anything from the last turns should be recorded, and where. If nothing fits → Claude responds `"Nothing to record."` and moves on.
+3. **`/scribe-review` skill** — Triggered by the reflect prompt (or invoked manually). Follows the project's own record rules (CLAUDE.md / AGENTS.md) when it has them, searches before writing so an existing note is updated instead of duplicated, checks status statements before bumping `updated:`, and asks before writing unless the user or the project says records need no approval.
 
 ---
 
@@ -42,16 +42,19 @@ Then in Claude Code:
 
 ---
 
-## Memory vs Knowledge — routing rules
+## Routing rules
 
-| | Memory (personal, Claude Code auto-managed) | Knowledge (`.scribe/knowledge/`, git-tracked) |
+If the project's CLAUDE.md or AGENTS.md says where records go, that wins; the table gives the defaults.
+
+| Destination | What goes there | Read when |
 |---|---|---|
-| **What** | User corrections, preferences, working style, session-specific context | Domain pitfalls, time-saving techniques, architectural decisions |
-| **Audience** | This user only | The whole team |
-| **Lifecycle** | Auto-managed by Claude Code | Curated via `/scribe-review`, version-controlled |
-| **Injected when** | Built into Claude Code | SessionStart hook |
+| **Memory** (personal, Claude Code auto-managed) | User corrections of how Claude works, reports or asks; preferences; context not derivable from code | Built into Claude Code |
+| **Knowledge** (git-tracked; the project's record folders, default `.scribe/knowledge/`) | Domain pitfalls, time-saving techniques, architectural decisions | Only when searched |
+| **One line in CLAUDE.md** (and AGENTS.md) | Something every session must know, pointing to its note | Every session |
+| **Repo test** | A technical mistake that recurred although a note existed | Every test run |
+| **Skill file** | A fix for a skill that gave a wrong result | When the skill runs |
 
-**No duplication.** Personal corrections never go to knowledge. Domain rules never go to memory.
+**No duplication.** Personal corrections never go to knowledge. Domain rules never go to memory. Link instead of copying.
 
 ---
 
@@ -94,7 +97,7 @@ scribe/
 │   └── plugin.json
 ├── hooks/
 │   ├── _scribe_paths.py    ← shared path resolver
-│   ├── session_start.py    ← reads .scribe/knowledge/, injects context
+│   ├── session_start.py    ← resets the turn counter (injection disabled since 0.1.2)
 │   ├── stop.py             ← counts turns, injects reflect prompt every 10
 │   ├── run-hook.cmd        ← cross-platform wrapper (Windows + Unix)
 │   └── hooks.json          ← Claude Code hook registration
