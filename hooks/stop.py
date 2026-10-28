@@ -12,6 +12,10 @@ from _scribe_paths import LOG_FILE, TURN_COUNT_FILE, KNOWLEDGE_DIR, SHARED_DIR, 
 ensure_dirs()
 logging.basicConfig(filename=str(LOG_FILE), level=logging.INFO,
                     format="%(asctime)s %(levelname)s %(message)s")
+try:
+    sys.stdout.reconfigure(encoding="utf-8")  # Windows pipes default to the local code page
+except Exception:
+    pass
 
 REVIEW_INTERVAL = 10
 

@@ -19,8 +19,13 @@ from _scribe_paths import (CATALOG_BUDGET, KNOWLEDGE_DIR, LOG_FILE, PROJECT_ROOT
 ensure_dirs()
 logging.basicConfig(filename=str(LOG_FILE), level=logging.INFO,
                     format="%(asctime)s %(levelname)s %(message)s")
+try:
+    sys.stdout.reconfigure(encoding="utf-8")  # Windows pipes default to the local code page
+except Exception:
+    pass
 
 INDEX_FILES = ("docs/INDEX.md", ".scribe/knowledge/INDEX.md")
+SKIP = {"INDEX.MD", "LOG.MD"}
 FOLDED = (">", ">-", "|", "|-")
 # (shared description width, project description width); 0 = title only,
 # None = one pointer line instead of the project's titles. Tried in order.
@@ -59,7 +64,7 @@ def read_notes(folder: Path) -> list:
     if not folder.is_dir():
         return notes
     for f in folder.glob("*.md"):
-        if f.name.upper() == "INDEX.MD":
+        if f.name.upper() in SKIP:
             continue
         try:
             text = f.read_text(encoding="utf-8")
@@ -99,7 +104,10 @@ def build_catalog(shared: list, project: list, budget: int) -> tuple:
     """(text, level) — ("", None) when there is no note at all."""
     if not shared and not project:
         return "", None
-    head = "## scribe notes (titles only; open a note with Read when its title fits the task)"
+    head = ("## scribe notes (titles only)\n"
+            "Open a note with Read when its title fits the task; a title missing here can still "
+            "be found with grep. A note's status claims (\"fixed\", \"works\", a version) date from "
+            "its `updated:`; check them against the code before acting on them.")
     index = next((p for p in INDEX_FILES if (PROJECT_ROOT / p).is_file()), None)
     pointer = (f"This project (`.scribe/knowledge`): {len(project)} notes, too many to list. "
                f"Search: grep -ril <word> .scribe/knowledge"

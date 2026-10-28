@@ -93,11 +93,15 @@ class SessionStartCatalog(unittest.TestCase):
                                              encoding="utf-8")
         (self.knowledge / "c.md").write_text("# Heading only\n\nBody", encoding="utf-8")
         (self.knowledge / "INDEX.md").write_text("# index", encoding="utf-8")
+        (self.knowledge / "log.md").write_text("# log", encoding="utf-8")
         text = self.context()
         self.assertIn("- a — Title only", text)
         self.assertIn("- b — folded text", text)
         self.assertIn("- c — Heading only", text)
         self.assertNotIn("- INDEX", text)
+        self.assertNotIn("- log", text)
+        self.assertIn("found with grep", text)
+        self.assertIn("`updated:`", text)
 
 
 class StopPrompt(unittest.TestCase):

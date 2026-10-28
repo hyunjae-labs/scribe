@@ -1,7 +1,7 @@
 {
   "name": "scribe",
   "description": "Agentic Skill Improve Loop — reflect every 10 turns, route findings to memory, project or shared notes, CLAUDE.md, tests or skills; list note titles at session start",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "author": {
     "name": "hyunjae-labs"
   },
