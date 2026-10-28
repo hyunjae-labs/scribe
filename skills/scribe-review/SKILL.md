@@ -1,6 +1,6 @@
 ---
 name: scribe-review
-description: Review the current session and route each new finding to one place: Claude Code Memory (personal corrections/preferences), project knowledge (the record folders the project's CLAUDE.md names, default .scribe/knowledge/), a one-line pointer in CLAUDE.md, a repo test, or a fix to a skill file. Triggered by the [SCRIBE] reflection prompt injected every 10 turns by the Stop hook, or invoked manually when something worth recording surfaces mid-conversation.
+description: Review the current session and route each new finding to one place: Claude Code Memory (personal corrections/preferences), project knowledge (the record folders the project's CLAUDE.md names, default .scribe/knowledge/), shared notes read in every project (~/.claude/scribe/shared/), a one-line pointer in CLAUDE.md, a repo test, or a fix to a skill file. Triggered by the [SCRIBE] reflection prompt injected every 10 turns by the Stop hook, or invoked manually when something worth recording surfaces mid-conversation.
 ---
 
 # /scribe-review
@@ -30,10 +30,19 @@ Do NOT duplicate content between destinations; link instead.
   - A technique that saves significant time
   - An architectural decision future team members should understand
 
+→ Shared notes (all projects; `~/.claude/scribe/shared/`, or `$SCRIBE_SHARED_DIR`)
+  - A lesson that holds outside this project: shell and OS traps, tools, APIs, data
+    vendors, Claude Code behavior
+  - Write it so it stands on its own in another project. If the full record belongs to
+    this project (with its commit or test), keep it here and end the shared note with
+    `**Source:**` and the record's absolute path.
+
 → One line in CLAUDE.md (and AGENTS.md if present)
-  - Knowledge is NOT injected at session start (disabled since 0.1.2): a note is read
-    only when someone searches for it.
-  - If every session must know it, add one line with its trigger that points to the note.
+  - At session start only titles are listed (shared notes first, then this project's,
+    within a size budget; a long project list collapses to one pointer line). Write a
+    `description:` that says when the note matters.
+  - If every session must know the rule itself, add one line with its trigger that
+    points to the note.
 
 → Repo test
   - A technical mistake that recurred although a note existed: add a test that fails on
@@ -50,10 +59,10 @@ Do NOT write anywhere:
 ---
 
 ## Step 3: Search before writing (upsert)
-No knowledge file is in your context, so search for the topic first:
+Only titles are in your context, so search the notes themselves first:
 
 ```bash
-grep -rilE "<keyword>|<variant>" .scribe/knowledge <the project's record folders> --include="*.md"
+grep -rilE "<keyword>|<variant>" ~/.claude/scribe/shared .scribe/knowledge <the project's record folders> --include="*.md"
 ```
 
 - Found → edit that file and set `updated:` to today. Do not create a second file on the same topic.
@@ -77,4 +86,5 @@ Use the template at `skills/scribe-review/templates/knowledge.md` — fill in `{
 unless the project defines its own format.
 Replace `{{today}}` with the date from the [SCRIBE] prompt.
 
-Default location: `.scribe/knowledge/<slug>.md` at the project root.
+Default locations: `.scribe/knowledge/<slug>.md` at the project root; shared notes in
+`~/.claude/scribe/shared/<slug>.md`.

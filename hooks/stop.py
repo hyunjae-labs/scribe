@@ -7,7 +7,7 @@ import logging
 import sys
 
 from datetime import date
-from _scribe_paths import LOG_FILE, TURN_COUNT_FILE, KNOWLEDGE_DIR, ensure_dirs
+from _scribe_paths import LOG_FILE, TURN_COUNT_FILE, KNOWLEDGE_DIR, SHARED_DIR, ensure_dirs
 
 ensure_dirs()
 logging.basicConfig(filename=str(LOG_FILE), level=logging.INFO,
@@ -33,9 +33,16 @@ Route each finding to one place — do NOT duplicate, link instead:
   - Domain pitfalls the whole team will hit (non-obvious, not in docs)
   - Techniques that save significant time
   - Architectural decisions worth explaining to future team members
-  Not injected at session start: a note is read only when someone searches.
-  If every session must know it, also add one line to CLAUDE.md (and AGENTS.md)
-  that points to it.
+
+→ SHARED notes, all projects `{SHARED_DIR}`:
+  - Lessons that hold outside this project: shell and OS traps, tools, APIs,
+    data vendors, Claude Code behavior
+  - If the full record belongs to a project (with its commit or test), keep it
+    there and write a short shared note that links to it.
+
+Only note titles are listed at session start, so give each note a clear
+description. If every session must know the rule itself, also add one line to
+CLAUDE.md (and AGENTS.md) that points to the note.
 
 → TEST: a technical mistake that recurred although a note existed
   → a repo test that fails on the pattern, plus the note and the CLAUDE.md line.
