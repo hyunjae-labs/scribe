@@ -1,6 +1,6 @@
 ---
 name: scribe-review
-description: Review the current session and route new findings to Claude Code Memory (personal corrections/preferences) or team Knowledge (.scribe/knowledge/, shared via git). Triggered by the [SCRIBE] reflection prompt injected every 5 turns by the Stop hook, or invoked manually when something worth recording surfaces mid-conversation.
+description: Review the current session and route new findings to Claude Code Memory (personal corrections/preferences) or team Knowledge (.scribe/knowledge/, shared via git). Triggered by the [SCRIBE] reflection prompt injected every 10 turns by the Stop hook, or invoked manually when something worth recording surfaces mid-conversation.
 ---
 
 # /scribe-review

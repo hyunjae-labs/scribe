@@ -1,4 +1,4 @@
-"""Stop hook — every 5 turns, inject SCRIBE review prompt.
+"""Stop hook — every 10 turns, inject SCRIBE review prompt.
 
 stdin JSON: hook_event_name, session_id, stop_hook_active
 """
@@ -13,7 +13,7 @@ ensure_dirs()
 logging.basicConfig(filename=str(LOG_FILE), level=logging.INFO,
                     format="%(asctime)s %(levelname)s %(message)s")
 
-REVIEW_INTERVAL = 5
+REVIEW_INTERVAL = 10
 
 
 def _build_prompt() -> str:

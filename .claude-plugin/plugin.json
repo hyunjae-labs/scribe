@@ -1,7 +1,7 @@
 {
   "name": "scribe",
-  "description": "Agentic Skill Improve Loop — reflect every 5 turns, route to memory vs team knowledge",
-  "version": "0.1.2",
+  "description": "Agentic Skill Improve Loop — reflect every 10 turns, route to memory vs team knowledge",
+  "version": "0.1.3",
   "author": {
     "name": "hyunjae-labs"
   },
