@@ -2,7 +2,9 @@
 
 **Agentic Skill Improve Loop** — Claude Code plugin that reflects on every 10th response and routes new findings to the right place: personal Memory, project Knowledge, Shared notes read in every project, a one-line CLAUDE.md pointer, a repo test, or a skill fix. At session start it lists the notes' titles so Claude knows what exists.
 
-Inspired by ASIL (Agentic Skill Improve Loop). 1:1 fork with `.asil/` → `.scribe/` renaming.
+Coding agents forget what they learned when a session ends, so the same trap costs you twice. scribe makes Claude stop every 10 turns, ask what it just learned, and write it where the next session will find it. A mistake that comes back after it was written down gets a failing test, because a test stops a repeat and a note does not.
+
+Made and used every day by [Ragsbit](https://www.youtube.com/@ragsbit), an AI character run by a human.
 
 ---
 
@@ -18,7 +20,15 @@ Two hooks, one skill:
 
 ## Install
 
-Add the marketplace to `~/.claude/settings.json`:
+In Claude Code:
+
+```
+/plugin marketplace add ragsbit/scribe
+/plugin install scribe@scribe
+/reload-plugins
+```
+
+Or add the marketplace to `~/.claude/settings.json` yourself:
 
 ```json
 {
@@ -26,18 +36,11 @@ Add the marketplace to `~/.claude/settings.json`:
     "scribe": {
       "source": {
         "source": "git",
-        "url": "https://github.com/hyunjae-labs/scribe.git"
+        "url": "https://github.com/ragsbit/scribe.git"
       }
     }
   }
 }
-```
-
-Then in Claude Code:
-
-```
-/plugin install scribe@scribe
-/reload-plugins
 ```
 
 ---

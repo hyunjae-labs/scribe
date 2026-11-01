@@ -2,7 +2,7 @@
 name: {{slug}}
 description: {{one-line summary — used to judge relevance later}}
 type: {{pitfall | technique | decision}}
-domain: {{vred | deploy | plugin | claude-code-plugin | ...}}
+domain: {{deploy | database | plugin | claude-code-plugin | ...}}
 updated: {{today}}
 ---
 
