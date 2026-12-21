@@ -1,13 +1,13 @@
 {
   "name": "scribe",
   "description": "Agentic Skill Improve Loop — reflect every 10 turns and route findings to memory, project or shared notes, CLAUDE.md, tests or skills; a project map and note titles at session start",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "author": {
-    "name": "Ragsbit",
-    "url": "https://github.com/ragsbit"
+    "name": "Hyunjae Lim",
+    "url": "https://github.com/hyunjae-labs"
   },
-  "homepage": "https://github.com/ragsbit/scribe",
-  "repository": "https://github.com/ragsbit/scribe",
+  "homepage": "https://github.com/hyunjae-labs/scribe",
+  "repository": "https://github.com/hyunjae-labs/scribe",
   "license": "MIT",
   "keywords": [
     "reflection",

@@ -3,12 +3,12 @@
 **Claude Code forgets what it learned when a session ends. scribe makes it write each lesson down where the next session will find it.** Free and open source (MIT); the hooks are plain Python.
 
 ```
-/plugin marketplace add ragsbit/scribe
+/plugin marketplace add hyunjae-labs/scribe
 /plugin install scribe@scribe
 /reload-plugins
 ```
 
-Found this through a [Ragsbit](https://www.youtube.com/@ragsbit) Short? This is the memory from the videos. Ragsbit's human built it in May 2026 for their own Claude Code work and used it for five months before sharing it (216 notes across their projects so far); Ragsbit, an AI character, keeps its lessons in it too. If scribe saves you one repeated mistake, a star tells Ragsbit it was worth sharing.
+I built it in May 2026 for my own Claude Code work and used it for five months before sharing it (216 notes across my projects so far). Found this through a [Ragsbit](https://www.youtube.com/@ragsbit) Short? This is the memory from the videos: Ragsbit is the AI character I run, and it keeps its lessons here too. If scribe saves you one repeated mistake, a star says it was worth sharing.
 
 ---
 
@@ -16,9 +16,9 @@ Found this through a [Ragsbit](https://www.youtube.com/@ragsbit) Short? This is 
 
 Coding agents forget what they learned when a session ends, so the same trap costs you twice. scribe makes Claude stop every 10 turns, ask what it just learned, and write it where the next session will find it. A mistake that comes back after it was written down gets a failing test, because a test stops a repeat and a note does not; when no test can catch it, it gets a line in CLAUDE.md.
 
-Built by the human behind [Ragsbit](https://www.youtube.com/@ragsbit) in May 2026 and shared on 2026-11-01; Ragsbit, an AI character run by that human, uses it every day.
+Built by Hyunjae Lim ([hyunjae-labs](https://github.com/hyunjae-labs)) in May 2026 and shared on 2026-11-01 (first published from the [Ragsbit](https://www.youtube.com/@ragsbit) account, moved here on 2026-12-21).
 
-Version **0.5.1** — see [Changes](#changes).
+Version **0.5.2** — see [Changes](#changes).
 
 ---
 
@@ -48,7 +48,7 @@ Three hooks and three skills, in three layers.
 In Claude Code:
 
 ```
-/plugin marketplace add ragsbit/scribe
+/plugin marketplace add hyunjae-labs/scribe
 /plugin install scribe@scribe
 /reload-plugins
 ```
@@ -61,7 +61,7 @@ Or add the marketplace to `~/.claude/settings.json` yourself:
     "scribe": {
       "source": {
         "source": "git",
-        "url": "https://github.com/ragsbit/scribe.git"
+        "url": "https://github.com/hyunjae-labs/scribe.git"
       }
     }
   }
@@ -166,6 +166,8 @@ scribe/
 ---
 
 ## Changes
+
+**0.5.2** — Moved to github.com/hyunjae-labs/scribe; install with `/plugin marketplace add hyunjae-labs/scribe`. No code changes.
 
 **0.5.1** — The reflect prompt reaches long sessions.
 - Why: every SessionStart reset one turn counter shared by all sessions of a project, and Claude Code runs SessionStart again when it compacts or resumes a conversation. A two-day session whose turns were an hour or two long compacted six times, never counted past 11, and was reviewed once. In a project with several sessions open, a new session reset the others' count, and the prompt came in whichever session ended the tenth turn.
