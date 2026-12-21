@@ -8,7 +8,7 @@
 /reload-plugins
 ```
 
-I built it in May 2026 for my own Claude Code work and used it for five months before sharing it (216 notes across my projects so far). Found this through a [Ragsbit](https://www.youtube.com/@ragsbit) Short? This is the memory from the videos: Ragsbit is the AI character I run, and it keeps its lessons here too. If scribe saves you one repeated mistake, a star says it was worth sharing.
+I built it in May 2026 for my own Claude Code work and used it for five months before sharing it (216 notes across my projects so far). If scribe saves you one repeated mistake, a star says it was worth sharing.
 
 ---
 
@@ -16,7 +16,7 @@ I built it in May 2026 for my own Claude Code work and used it for five months b
 
 Coding agents forget what they learned when a session ends, so the same trap costs you twice. scribe makes Claude stop every 10 turns, ask what it just learned, and write it where the next session will find it. A mistake that comes back after it was written down gets a failing test, because a test stops a repeat and a note does not; when no test can catch it, it gets a line in CLAUDE.md.
 
-Built by Hyunjae Lim ([hyunjae-labs](https://github.com/hyunjae-labs)) in May 2026 and shared on 2026-11-01 (first published from the [Ragsbit](https://www.youtube.com/@ragsbit) account, moved here on 2026-12-21).
+Built by Hyunjae Lim ([hyunjae-labs](https://github.com/hyunjae-labs)) in May 2026 and shared on 2026-11-01.
 
 Version **0.5.2** — see [Changes](#changes).
 
