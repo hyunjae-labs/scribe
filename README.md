@@ -18,7 +18,7 @@ Coding agents forget what they learned when a session ends, so the same trap cos
 
 Built by Hyunjae Lim ([hyunjae-labs](https://github.com/hyunjae-labs)) in May 2026 and shared on 2026-11-01.
 
-Version **0.5.2** — see [Changes](#changes). How scribe pairs with [lore](https://github.com/hyunjae-labs/lore), and how `supersedes` and `source:` work: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+Version **0.6.0** — see [Changes](#changes). How scribe pairs with [lore](https://github.com/hyunjae-labs/lore), and how `supersedes` and `source:` work: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ---
 
@@ -203,11 +203,12 @@ exit 1 when they find a problem.
 
 ## Changes
 
-**Unreleased** — Incremental background extraction worker.
+**0.6.0** — Incremental background extraction worker, `lint` and `verify`, superseded notes hidden.
 - New `PreCompact` and `SessionEnd` hooks spawn `scripts/extract_worker.py` detached (exit 0 at once). A per-session cursor under `.scribe/cursors/` means each run reads only new transcript text turns; tool dumps are skipped. `SCRIBE_WORKER_MODEL` defaults to `haiku`; the child `claude -p` runs with `SCRIBE_WORKER=1`, and every scribe hook exits immediately when that variable is set (no recursion).
 - Candidates are verified deterministically before landing in `.scribe/pending/`: `evidence_quote` must be a literal substring of the transcript slice (normalised whitespace only; fabricated quotes are rejected) and `source:` reuses `scribe.py verify` rules. Active notes are never touched; the cursor advances only after a clean run, so a missing `claude` CLI, timeout, runner error or bad JSON retries next trigger (bad JSON three times for one slice skips it). A stale PID lock is recovered.
 - The child `claude -p` gets no tools, no MCP servers and no user or project settings, since the transcript it reads can hold untrusted text. A login that depends on `settings.json` (`apiKeyHelper`, `env`) therefore does not reach it; set those variables in the shell.
 - `SessionStart` sweeps cursors still behind an existing transcript (crash recovery) and prints one line when pending candidates wait. New `scribe.py pending [--drop FILE | --clear]` lists and clears them. The `Stop` hook is unchanged as the in-session fallback.
+- `scribe.py lint` checks note front matter and `scribe.py verify` checks `source:` links; both exit 1 when they find a problem. Search leaves out notes that another note supersedes (`--include-superseded` shows them) and falls back to a conservative fuzzy match.
 
 **0.5.2** — Moved to github.com/hyunjae-labs/scribe; install with `/plugin marketplace add hyunjae-labs/scribe`. No code changes.
 
