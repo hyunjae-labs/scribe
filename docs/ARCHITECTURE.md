@@ -67,6 +67,22 @@ plain Python, no LLM and no network:
 It prints one line per note with a source and exits `1` only when a checkable
 source is broken or missing.
 
+## When to search lore
+
+Default to **scribe** (the session-start catalog, `scribe.py search`, the project
+map): it holds the distilled current truth. Escalate to **lore** only when:
+
+- **scribe has no answer**, or its matches are ambiguous;
+- **provenance or rationale is needed** — e.g. following a note's
+  `source: lore://<session_id>/<chunk_id>` back to the conversation it came from;
+- **the user asks about a past conversation or event** ("what did we decide or
+  try last time?").
+
+When a `lore` lookup surfaces a durable rule or a changed decision, promote it
+back into `scribe` as a note, with `supersedes:` when it replaces an older one.
+The link stays one-way: scribe cites lore by `source:`; lore never depends on
+scribe.
+
 ## Scope: why scribe is a local plugin today
 
 scribe is a Claude Code plugin: three hooks, no daemon, no database, no API
