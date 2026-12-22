@@ -148,7 +148,8 @@ scribe/
 │   ├── run-hook.cmd        ← cross-platform wrapper (Windows + Unix)
 │   └── hooks.json          ← Claude Code hook registration
 ├── scripts/
-│   └── scribe.py           ← search and garden reports for the skills
+│   ├── scribe.py           ← search and garden reports for the skills
+│   └── eval_search.py      ← search benchmark runner (see evals/README.md)
 ├── skills/
 │   ├── scribe-review/
 │   │   ├── SKILL.md
@@ -159,9 +160,16 @@ scribe/
 │   │   └── SKILL.md
 │   └── scribe-garden/
 │       └── SKILL.md
+├── evals/
+│   ├── README.md           ← search benchmark: how to run and measured baseline
+│   ├── search_queries.json ← 20 labeled queries for the search benchmark
+│   └── fixture/            ← synthetic project + shared notes used by the benchmark
 └── tests/
     └── test_hooks.py       ← runs the hooks through run-hook.cmd and the scripts (python3 -m unittest)
 ```
+
+Search benchmark on a checked-in synthetic fixture (not part of the unit tests):
+`python3 scripts/eval_search.py` — see [`evals/README.md`](evals/README.md).
 
 ---
 

@@ -1,0 +1,149 @@
+{
+  "description": "Labeled query set for scripts/eval_search.py. Each query is the list of search words a caller would pass to `scripts/scribe.py search` (the /scribe-search skill turns one topic into 3-8 spelling variants: user's language + English, spacing, hyphen/underscore/casing, abbreviations). A query counts as a hit when the note in `expect` appears at rank k in the ranked output (top 3); MRR uses that rank. `expect: null` marks a negative (no-match) query, where any returned note is a false positive.",
+  "fixture": {
+    "project": "evals/fixture/project",
+    "shared": "evals/fixture/shared",
+    "notes": 13,
+    "note": "All notes, names and incidents are fictional and written for this benchmark."
+  },
+  "categories": {
+    "exact": "Terms that appear verbatim in the note's name, description or body (English and Korean).",
+    "map": "Terms that appear ONLY on a MAP.md pointer line (situation -> search words -> note). The note is reached because the map line names it (+5 score), not because its own text contains the term.",
+    "variation": "Hyphen / underscore / casing / spacing variants of a term the note already contains (squash() should make them equivalent).",
+    "edge": "Typo, synonym or transliteration cases where the substring matcher is expected to miss or rank the wrong note first. Reported separately as the honest baseline limit, not as a regression.",
+    "negative": "Topics no note covers. A correct search returns the 'No note matches...' message; any note returned is a false positive."
+  },
+  "queries": [
+    {
+      "id": "exact-01",
+      "category": "exact",
+      "terms": ["deadlock", "40P01"],
+      "expect": "pg-upsert-sort-to-avoid-deadlock"
+    },
+    {
+      "id": "exact-02",
+      "category": "exact",
+      "terms": ["hmac", "HMAC-SHA256"],
+      "expect": "webhook-signature-hmac"
+    },
+    {
+      "id": "exact-03",
+      "category": "exact",
+      "terms": ["stale-while-revalidate", "fx:rate"],
+      "expect": "fx-cache-ttl-10min"
+    },
+    {
+      "id": "exact-04",
+      "category": "exact",
+      "terms": ["zsh", "echo"],
+      "expect": "zsh-echo-equals-glob"
+    },
+    {
+      "id": "exact-05",
+      "category": "exact",
+      "terms": ["배포", "평일"],
+      "expect": "korean-deploy-window"
+    },
+    {
+      "id": "exact-06",
+      "category": "exact",
+      "terms": ["rebase", "force", "lease"],
+      "expect": "git-force-with-lease"
+    },
+
+    {
+      "id": "map-01",
+      "category": "map",
+      "terms": ["pipeline", "blocked", "canary"],
+      "expect": "deploy-gate-make-release",
+      "note": "words live only on the MAP.md line '- before shipping anything -> pipeline|blocked|canary -> deploy-gate-make-release'"
+    },
+    {
+      "id": "map-02",
+      "category": "map",
+      "terms": ["unreachable", "reply", "hangs"],
+      "expect": "test-server-vpn-only",
+      "note": "words live only on the MAP.md line '- the staging box does not answer -> unreachable|reply|hangs -> test-server-vpn-only'"
+    },
+    {
+      "id": "map-03",
+      "category": "map",
+      "terms": ["점심시간", "야간"],
+      "expect": "korean-deploy-window",
+      "note": "words live only on the MAP.md line '- 배포 금지 시간 확인 -> 점심시간|야간|공휴일 -> korean-deploy-window'"
+    },
+
+    {
+      "id": "var-01",
+      "category": "variation",
+      "terms": ["PRISMA_MIGRATE_RESET"],
+      "expect": "prisma-migrate-reset-wipes-dev-db"
+    },
+    {
+      "id": "var-02",
+      "category": "variation",
+      "terms": ["Webhook-Duplicate"],
+      "expect": "stripe-webhook-duplicate-events"
+    },
+    {
+      "id": "var-03",
+      "category": "variation",
+      "terms": ["Test_Server", "VPN"],
+      "expect": "test-server-vpn-only"
+    },
+    {
+      "id": "var-04",
+      "category": "variation",
+      "terms": ["Korean_Filename"],
+      "expect": "korean-filename-nfd-nfc"
+    },
+
+    {
+      "id": "edge-01",
+      "category": "edge",
+      "terms": ["idempotancy"],
+      "expect": "stripe-webhook-duplicate-events",
+      "note": "misspelled 'idempotency'; the note says 'skip repeats' and never uses the word"
+    },
+    {
+      "id": "edge-02",
+      "category": "edge",
+      "terms": ["forex", "price"],
+      "expect": "fx-cache-ttl-10min",
+      "note": "synonym: the note says 'exchange rate', 'fx:rate', not 'forex' or 'price'"
+    },
+    {
+      "id": "edge-03",
+      "category": "edge",
+      "terms": ["프리즈마"],
+      "expect": "prisma-migrate-reset-wipes-dev-db",
+      "note": "Korean transliteration of an English note; no script conversion happens"
+    },
+    {
+      "id": "edge-04",
+      "category": "edge",
+      "terms": ["webhook", "signing"],
+      "expect": "webhook-signature-hmac",
+      "note": "synonym 'signing' does not match 'signature'; the competing Stripe webhook note takes rank 1 on 'webhook'"
+    },
+
+    {
+      "id": "neg-01",
+      "category": "negative",
+      "terms": ["kubernetes", "k8s"],
+      "expect": null
+    },
+    {
+      "id": "neg-02",
+      "category": "negative",
+      "terms": ["terraform"],
+      "expect": null
+    },
+    {
+      "id": "neg-03",
+      "category": "negative",
+      "terms": ["graphql"],
+      "expect": null
+    }
+  ]
+}
