@@ -389,6 +389,14 @@ class StopPrompt(unittest.TestCase):
         # the prompt's own follow-up Stop is not counted as a turn
         self.assertEqual(stops(self.project, self.shared, "t", 10)[0], [10])
 
+    def test_prompt_carries_value_gate_provenance_and_supersession(self):
+        start(self.project, self.shared, "t", "startup")
+        reason = [run("stop", self.project, self.shared,
+                      stdin=json.dumps({"session_id": "t"})) for _ in range(10)][-1]["reason"]
+        for token in ("source:", "lore://<session_id>/<chunk_id>", "scribe.py verify",
+                      "supersedes: <old-slug>", "git log"):
+            self.assertIn(token, reason)
+
     def test_compaction_keeps_the_count_and_reviews_at_next_stop(self):
         """2026-11-07: a long session compacted six times and was reviewed once in two days,
         because every compaction reset the count before it reached ten."""
