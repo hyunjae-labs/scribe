@@ -11,6 +11,11 @@ allowed-tools:
 
 Topic: $ARGUMENTS
 
+This searches scribe notes only — the current distilled truth. If no note answers, or
+the user asks what was decided or tried in a past conversation, search the session
+history with lore instead (a note's `source: lore://<session_id>/<chunk_id>` points at
+it), then record any durable rule back as a note (`supersedes:` the old one if replaced).
+
 ## Step 1: Spell the topic several ways
 Notes are written by different sessions, often in more than one language. Make 3–8 search words:
 - the same thing in every language the notes use: the user's language and English

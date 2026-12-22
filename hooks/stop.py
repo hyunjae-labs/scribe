@@ -66,6 +66,14 @@ CLAUDE.md (and AGENTS.md) that points to the note.
 → SKILL FILE: a skill gave a wrong result and a better way was found
   → fix that skill's SKILL.md.
 
+When writing a note:
+- Record only what a future session would otherwise get wrong (skip trivia
+  derivable from code or git log).
+- Include `source:` (file path or `lore://<session_id>/<chunk_id>`) when known,
+  so `scribe.py verify` can check it deterministically.
+- When a finding replaces an older decision or note, write `supersedes: <old-slug>`
+  in the new note instead of leaving conflicting notes active.
+
 If anything fits → run /scribe-review. Ask the user first, unless the user or
 the project instructions say records need no approval; then write and report
 in one line.

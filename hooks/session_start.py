@@ -13,7 +13,8 @@ front-loaded every session). Within CATALOG_BUDGET characters the hook puts:
 1. the project map (.scribe/knowledge/MAP.md: key facts, then situation →
    search words → note), cut to MAP_BUDGET;
 2. one line per note: shared notes (all projects, SHARED_DIR) first, then this
-   project's, newest first. When the list does not fit, descriptions get
+   project's, newest first. Notes that another note supersedes are left out
+   (a count line says how many). When the list does not fit, descriptions get
    shorter, then the project's titles give way to one pointer line (count +
    where to search);
 3. a line when /scribe-garden is due.
@@ -64,10 +65,12 @@ def read_notes(folder: Path) -> list:
                       if s.strip() and not s.strip().startswith("```")), "")
         desc = meta.get("description") or meta.get("title") or first
         notes.append({
+            "stem": f.stem,
             "name": str(meta.get("name") or f.stem),
             "desc": " ".join(str(desc).split()),
             "updated": str(meta.get("updated") or meta.get("date") or ""),
             "mtime": f.stat().st_mtime,
+            "meta": meta,
         })
     notes.sort(key=lambda n: (n["updated"], n["mtime"]), reverse=True)
     return notes
@@ -89,17 +92,21 @@ def _label(path: Path) -> str:
         return str(path)
 
 
-def build_catalog(shared: list, project: list, budget: int) -> tuple:
+def build_catalog(shared: list, project: list, budget: int, hidden: int = 0) -> tuple:
     """(text, level) — ("", None) when there is no note at all."""
     if not shared and not project:
         return "", None
+    head = HEAD
+    if hidden:
+        head += (f"\n({hidden} superseded note{'s' if hidden != 1 else ''} omitted — "
+                 "`scribe.py search --include-superseded` shows history)")
     index = next((p for p in INDEX_FILES if (PROJECT_ROOT / p).is_file()), None)
     pointer = (f"This project (`.scribe/knowledge`): {len(project)} notes, too many to list. "
                f"Search: grep -ril <word> .scribe/knowledge"
                + (f", or read the index `{index}`." if index else "."))
 
     def assemble(s_width, p_width, s_notes, tail=""):
-        parts = [HEAD]
+        parts = [head]
         if s_notes:
             parts.append("\n".join([f"Shared, all projects (`{_label(SHARED_DIR)}`, {len(shared)}):"]
                                    + [_line(n, s_width) for n in s_notes]) + tail)
@@ -173,10 +180,14 @@ def main() -> None:
             core.ensure_log(DIRS, scope)
         shared = read_notes(SHARED_DIR)
         project = read_notes(KNOWLEDGE_DIR)
+        superseded = core.superseded_slugs(shared + project)
+        hidden = len(superseded)
+        shared = [n for n in shared if n["stem"] not in superseded]
+        project = [n for n in project if n["stem"] not in superseded]
         map_text = map_section(min(MAP_BUDGET, CATALOG_BUDGET // 2))
         extras = extra_lines({"shared": bool(shared), "project": bool(project)})
         used = sum(len(p) + 2 for p in [map_text] + extras if p)
-        catalog, level = build_catalog(shared, project, CATALOG_BUDGET - used)
+        catalog, level = build_catalog(shared, project, CATALOG_BUDGET - used, hidden)
         text = "\n\n".join(p for p in [map_text, catalog] + extras if p)
     except Exception as e:  # a broken note must never break the session start
         logging.error("session_start: catalog failed: %s", e)

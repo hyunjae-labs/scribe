@@ -1,15 +1,17 @@
 """scribe command line, used by the /scribe-search and /scribe-garden skills.
 
-  python3 scripts/scribe.py search [--top 3] [--dir DIR]... TERM [TERM...]
+  python3 scripts/scribe.py search [--top 3] [--include-superseded] [--dir DIR]... TERM [TERM...]
   python3 scripts/scribe.py garden [--days 60] [--stale 30] [--status-words RE]
   python3 scripts/scribe.py garden --done
   python3 scripts/scribe.py lint
+  python3 scripts/scribe.py verify
 
 The project is --project, else CLAUDE_PROJECT_DIR, else the current directory;
-shared notes are SCRIBE_SHARED_DIR, else ~/.claude/scribe/shared. Search, garden
-and lint only read, except `garden --done`, which records the date of the run
-and drops hit lines older than a year. `lint` exits 1 when a note has a schema
-problem.
+shared notes are SCRIBE_SHARED_DIR, else ~/.claude/scribe/shared. Search, garden,
+lint and verify only read, except `garden --done`, which records the date of the
+run and drops hit lines older than a year. Search leaves out notes another note
+supersedes unless --include-superseded is given. `lint` exits 1 when a note has a
+schema problem; `verify` exits 1 when a checkable `source:` is broken or missing.
 """
 import argparse
 import datetime
@@ -17,8 +19,11 @@ import difflib
 import json
 import os
 import re
+import sqlite3
 import sys
 import unicodedata
+import urllib.parse
+from pathlib import Path
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir, "hooks"))
 import _scribe_core as core  # noqa: E402
@@ -73,6 +78,7 @@ def load(dirs, extra=()):
             "desc": " ".join(str(meta.get("description") or meta.get("title") or "").split()),
             "updated": str(meta.get("updated") or meta.get("date") or ""),
             "lines": body,
+            "meta": meta,
         })
     return notes
 
@@ -119,11 +125,14 @@ def map_hits(dirs, notes, terms):
     return out
 
 
-def search(dirs, terms, top, extra):
+def search(dirs, terms, top, extra, include_superseded=False):
     terms = [t for t in dict.fromkeys(terms) if usable(t)]
     if not terms:
         return "Give at least one search word (two letters or more, or one letter of a non-Latin script)."
-    notes = load(dirs, extra)
+    loaded = load(dirs, extra)
+    superseded = core.superseded_slugs(loaded)
+    notes = loaded if include_superseded else [n for n in loaded if n["stem"] not in superseded]
+    omitted = len(loaded) - len(notes)
     hits = map_hits(dirs, notes, terms)
     entries = []
     exactly_matched = set()
@@ -162,17 +171,23 @@ def search(dirs, terms, top, extra):
 
     ranked = sorted((e for e in entries if e["score"] > 0), key=lambda e: -e["score"])
     if not ranked:
-        return (f"No note matches any of: {', '.join(terms)}. Try more variants (the user's language "
-                "and English, a shorter stem, an abbreviation), then grep the project's record folders.")
-    out = [f"Top {min(top, len(ranked))} of {len(ranked)} matching notes "
-           f"(searched {len(notes)}; terms: {', '.join(terms)}):"]
+        msg = (f"No note matches any of: {', '.join(terms)}. Try more variants (the user's language "
+               "and English, a shorter stem, an abbreviation), then grep the project's record folders.")
+        if omitted:
+            msg += f" ({omitted} superseded note{'s' if omitted != 1 else ''} hidden; --include-superseded shows them.)"
+        return msg
+    header = (f"Top {min(top, len(ranked))} of {len(ranked)} matching notes "
+              f"(searched {len(notes)}" + (f"; {omitted} superseded omitted" if omitted else "")
+              + f"; terms: {', '.join(terms)}):")
+    out = [header]
     for i, e in enumerate(ranked[:top], 1):
         n = e["note"]
         matched_text = ", ".join(
             f"{m} (fuzzy ≈ {e['fuzzy'][m]})" if m in e["fuzzy"] else m for m in e["matched"]
         )
-        out.append(f"{i}. {n['name']} — {n['scope']}, updated {n['updated'] or '?'}, score {e['score']}, "
-                   f"matched: {matched_text}")
+        mark = ", superseded" if n["stem"] in superseded else ""
+        out.append(f"{i}. {n['name']} — {n['scope']}, updated {n['updated'] or '?'}{mark}, "
+                   f"score {e['score']}, matched: {matched_text}")
         out.append(f"   {n['path']}")
         if n["desc"]:
             out.append(f"   {n['desc'][:300]}")
@@ -413,10 +428,7 @@ def _schema_problems(meta, own_names, known_names):
     if "source" in meta and not str(meta["source"]).strip():
         problems.append("source is present but empty")
     if "supersedes" in meta:
-        raw = str(meta["supersedes"]).strip()
-        if raw.startswith("[") and raw.endswith("]"):
-            raw = raw[1:-1]
-        targets = [t.strip().strip("`") for t in raw.split(",") if t.strip()]
+        targets = core.supersedes_targets(meta)
         if not targets:
             problems.append("supersedes is present but empty")
         for target in targets:
@@ -475,6 +487,107 @@ def lint(dirs):
     return "\n".join(lines), count
 
 
+# ---------------------------------------------------------------- verify
+
+LORE_DB = os.path.join("~", ".lore", "lore.db")
+LORE_URI = re.compile(r"^lore://([^\s/?#]+)/(\d+)$")
+LINE_SUFFIX = re.compile(r"^(.*?):(\d+)$")
+
+
+def _split_line(value):
+    """('path', line) for a value with a trailing :line, else (value, None)."""
+    m = LINE_SUFFIX.match(value)
+    return (m.group(1), int(m.group(2))) if m and m.group(1).strip() else (value, None)
+
+
+def _looks_like_path(value):
+    """A source that names a file: absolute, ~/, or has a path separator. A bare
+    word stays free text unless that file exists under the project root."""
+    if not value:
+        return False
+    if value.startswith(("/", "./", "../", "~/")) or value == "~" \
+            or re.match(r"^[A-Za-z]:[\\/]", value):
+        return True
+    if any(c.isspace() for c in value):
+        return False
+    return "/" in value or "\\" in value
+
+
+def _lore_lookup(db_path, session_id, chunk_id):
+    """('ok' | 'missing' | 'skipped', detail) for a lore:// reference, read-only."""
+    if not os.path.isfile(db_path):
+        return "skipped", "local lore db not present"
+    try:
+        conn = sqlite3.connect(Path(db_path).resolve().as_uri() + "?mode=ro", uri=True)
+        try:
+            row = conn.execute(
+                "SELECT 1 FROM chunks c JOIN sessions s ON c.session_id = s.id "
+                "WHERE s.session_id = ? AND c.id = ? LIMIT 1", (session_id, chunk_id)).fetchone()
+        finally:
+            conn.close()
+    except Exception as e:  # sqlite3.Error or a path/URI error: cannot check, not a broken source
+        return "skipped", f"lore db unreadable ({e})"
+    if row:
+        return "ok", f"chunk {chunk_id} in session {session_id}"
+    return "missing", f"chunk {chunk_id} not found in session {session_id}"
+
+
+def _check_source(value, project, lore_db):
+    """('ok' | 'skipped' | 'broken', detail) for one source: value."""
+    value = str(value).strip()
+    if value.startswith("lore://"):
+        m = LORE_URI.match(value)
+        if not m or int(m.group(2)) < 1:
+            return "broken", "malformed lore URI; expected lore://<session_id>/<chunk_id>"
+        status, detail = _lore_lookup(lore_db, m.group(1), int(m.group(2)))
+        return ("broken" if status == "missing" else status), detail
+    if value.lower().startswith(("http://", "https://")):
+        parsed = urllib.parse.urlparse(value)
+        if any(c.isspace() for c in value) or parsed.scheme.lower() not in ("http", "https") \
+                or not parsed.netloc:
+            return "broken", "malformed URL"
+        return "ok", "URL syntax"
+    path, line = _split_line(value)
+    expanded = os.path.expanduser(path)
+    full = expanded if os.path.isabs(expanded) else os.path.join(project, expanded)
+    if not _looks_like_path(path) and not os.path.exists(full):
+        return "skipped", "not a path, URL or lore:// link"
+    if not os.path.exists(full):
+        return "broken", f"file not found: {path}"
+    if line is None:
+        return "ok", "file exists"
+    if not os.path.isfile(full):
+        return "broken", f"line {line} given but {path} is not a file"
+    try:
+        with open(full, "rb") as f:
+            total = sum(1 for _ in f)
+    except OSError as e:
+        return "broken", f"file unreadable: {path} ({e})"
+    if line < 1 or line > total:
+        return "broken", f"line {line} out of range (file has {total} line(s))"
+    return "ok", f"line {line} of {total}"
+
+
+def verify(dirs):
+    """Check every `source:` without an LLM: files exist and their `:line` is in
+    range, http(s) URLs parse, and lore:// URIs resolve against the local lore DB
+    when it is present. Free-text sources are skipped, not failures. Returns
+    (report text, broken count)."""
+    notes = load(dirs)
+    lore_db = os.path.expanduser(os.environ.get("LORE_DB") or LORE_DB)
+    sourced = [n for n in notes if str((n.get("meta") or {}).get("source") or "").strip()]
+    rows, counts = [], {"ok": 0, "skipped": 0, "broken": 0}
+    for n in sourced:
+        value = str(n["meta"]["source"]).strip()
+        status, detail = _check_source(value, dirs.project, lore_db)
+        counts[status] += 1
+        rows.append(f"- {n['scope']}/{n['stem']}: source `{value}` — {status} ({detail})")
+    lines = [f"scribe source verify — {len(notes)} notes, {len(sourced)} with source: "
+             f"{counts['ok']} ok, {counts['skipped']} skipped, {counts['broken']} broken"]
+    lines += rows
+    return "\n".join(lines), counts["broken"]
+
+
 def main(argv=None):
     try:
         sys.stdout.reconfigure(encoding="utf-8")
@@ -487,6 +600,8 @@ def main(argv=None):
     s.add_argument("terms", nargs="+")
     s.add_argument("--top", type=int, default=3)
     s.add_argument("--dir", action="append", default=[], help="another record folder (recursive)")
+    s.add_argument("--include-superseded", action="store_true",
+                   help="also search notes another note supersedes (history)")
     g = sub.add_parser("garden", help="monthly report: duplicates, status claims, prune, project map")
     g.add_argument("--days", type=int, default=60)
     g.add_argument("--stale", type=int, default=30)
@@ -494,12 +609,19 @@ def main(argv=None):
                    help="regex of more status words, e.g. in the language the notes are written in")
     g.add_argument("--done", action="store_true", help="record the run and trim old hit lines")
     sub.add_parser("lint", help="check front matter and the optional provenance fields")
+    sub.add_parser("verify", help="check source: links deterministically (files, URLs, lore://)")
     args = ap.parse_args(argv)
     dirs = core.Dirs(project=args.project or None)
     if args.cmd == "search":
-        print(search(dirs, args.terms, args.top, [os.path.join(dirs.project, d) for d in args.dir]))
+        print(search(dirs, args.terms, args.top, [os.path.join(dirs.project, d) for d in args.dir],
+                     include_superseded=args.include_superseded))
     elif args.cmd == "lint":
         report, count = lint(dirs)
+        print(report)
+        if count:
+            sys.exit(1)
+    elif args.cmd == "verify":
+        report, count = verify(dirs)
         print(report)
         if count:
             sys.exit(1)
