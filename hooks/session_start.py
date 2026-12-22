@@ -158,7 +158,7 @@ def extra_lines(has_notes: dict) -> list:
         _, pending_count = worker.count_pending(os.path.join(DIRS.scribe, "pending"))
         if pending_count:
             noun = "note" if pending_count == 1 else "notes"
-            lines.append(f"({pending_count} pending candidate {noun} — run scribe.py pending to review)")
+            lines.append(f"({pending_count} pending candidate {noun} — /scribe-review turns them into notes or drops them)")
     except Exception:
         pass
     return lines
