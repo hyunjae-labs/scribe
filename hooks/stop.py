@@ -11,7 +11,8 @@ import sys
 
 from datetime import date
 import _scribe_turns as turns
-from _scribe_paths import LOG_FILE, TURNS_DIR, KNOWLEDGE_DIR, SHARED_DIR, ensure_dirs
+import _scribe_worker as worker
+from _scribe_paths import ROOT, LOG_FILE, TURNS_DIR, KNOWLEDGE_DIR, SHARED_DIR, ensure_dirs
 
 try:
     sys.stdout.reconfigure(encoding="utf-8")  # Windows pipes default to the local code page
@@ -27,7 +28,17 @@ the summary above, so read its list of user messages too.
 """
 
 
-def _build_prompt(after_compact: bool = False) -> str:
+def _closing(pending: int) -> str:
+    """What to do with the result; waiting candidates make the review due anyway."""
+    if not pending:
+        return 'If nothing → respond "Nothing to record." only.'
+    return f"""\
+{pending} candidate(s) from earlier sessions wait in `.scribe/pending/`: run
+/scribe-review for them even if these turns hold nothing to record. If the user
+already said to leave them for now, respond "Nothing to record." only."""
+
+
+def _build_prompt(after_compact: bool = False, pending: int = 0) -> str:
     today = date.today().isoformat()
     compact_note = ("\n" + AFTER_COMPACT) if after_compact else ""
     return f"""\
@@ -75,7 +86,7 @@ When writing a note:
 If anything fits → run /scribe-review. Ask the user first, unless the user or
 the project instructions say records need no approval; then write and report
 in one line.
-If nothing → respond "Nothing to record." only."""
+{_closing(pending)}"""
 
 
 def main() -> None:
@@ -111,7 +122,8 @@ def main() -> None:
     if due:
         logging.info("stop hook: session=%s turn=%d → inject%s", label, state["count"],
                      " (after compact)" if after_compact else "")
-        print(json.dumps({"decision": "block", "reason": _build_prompt(after_compact)},
+        _, waiting = worker.count_pending(str(ROOT / "pending"))
+        print(json.dumps({"decision": "block", "reason": _build_prompt(after_compact, waiting)},
                          ensure_ascii=False))
     else:
         logging.info("stop hook: session=%s turn=%d → skip (next in %d)",

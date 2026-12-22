@@ -119,6 +119,11 @@ runs an incremental worker outside the conversation:
   `.scribe/pending/<session-prefix>-<timestamp>.json`; active notes are never
   edited. `python3 scripts/scribe.py --project <dir> pending` lists them
   (`--drop <file>` / `--clear` removes them).
+- **Review** — `/scribe-review` reads `pending --review` (each candidate in full
+  with the closest existing notes, ranked by shared words, no LLM) and merges,
+  rewrites or drops each one; `pending --drop <file> --items 1,3` takes it off
+  the list. Only this step, with the user's approval, turns a candidate into a
+  note.
 - **Crash safety** — a `.scribe/worker.lock` PID lock allows one worker per
   project and recovers a stale lock from a dead PID. The cursor advances only
   after a clean run: a missing `claude` CLI, timeout, runner error or

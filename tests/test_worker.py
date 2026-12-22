@@ -653,12 +653,12 @@ class SessionStartSweepAndPending(WorkerBase):
 
         ctx = context(start)
         self.assertIn("- existing — existing note", ctx)
-        self.assertIn("(2 pending candidate notes — run scribe.py pending to review)", ctx)
+        self.assertIn("(2 pending candidate notes — /scribe-review turns them into notes or drops them)", ctx)
         self.assertNotIn("superseded", ctx)
 
         set_pending([{"type": "pitfall", "name": "cand-a", "description": "first",
                       "evidence_verified": True}])
-        self.assertIn("(1 pending candidate note — run scribe.py pending to review)", context(start))
+        self.assertIn("(1 pending candidate note — /scribe-review turns them into notes or drops them)", context(start))
 
         set_pending([])
         ctx = context(start)
@@ -691,7 +691,7 @@ class SessionStartSweepAndPending(WorkerBase):
                         stdin='{"session_id": "p", "source": "startup"}', shim=shim)
         self.assertEqual(proc.returncode, 0)
         ctx = json.loads(proc.stdout)["hookSpecificOutput"]["additionalContext"]
-        self.assertEqual(ctx, "(1 pending candidate note — run scribe.py pending to review)")
+        self.assertEqual(ctx, "(1 pending candidate note — /scribe-review turns them into notes or drops them)")
 
 
 class ExtractWorkerEntrypoint(WorkerBase):
@@ -827,6 +827,72 @@ class PendingCli(WorkerBase):
 
         out = self.cli("pending").stdout
         self.assertIn("No pending candidates.", out)
+
+
+class PendingReview(PendingCli):
+    test_pending_cli_lists_and_removes = None  # inherited helper only
+
+    def setUp(self):
+        super().setUp()
+        self.shared.mkdir()
+        for stem, desc in (("systemd-symlink-restart", "deploy with a systemd symlink needs restart"),
+                           ("claude-code-hooks-paths", "hook commands need full paths"),
+                           ("claude-code-login-file", "login file and keychain differ")):
+            (self.shared / (stem + ".md")).write_text(
+                "---\nname: %s\ndescription: %s\n---\nBody\n" % (stem, desc), encoding="utf-8")
+        self.pdir = self.scribe / "pending"
+        self.pdir.mkdir(parents=True)
+        self.file = self.pdir / "a.json"
+        self.file.write_text(json.dumps({"session_id": "sess-a", "created_at": "2026-12-22", "candidates": [
+            {"type": "pitfall", "name": "deploy-restart-symlink", "description": "systemd deploy",
+             "body": "Use restart.", "evidence_quote": "restart, not reload", "evidence_verified": True},
+            {"type": "technique", "name": "unrelated-topic", "description": "nothing in common"},
+            {"type": "decision", "name": "third", "description": "three"}]}), encoding="utf-8")
+
+    def names(self):
+        return [c["name"] for c in json.loads(self.file.read_text(encoding="utf-8"))["candidates"]]
+
+    def test_review_shows_full_text_and_the_closest_note(self):
+        out = self.cli("pending", "--review").stdout
+        self.assertIn("3 of 3 candidates", out)
+        self.assertIn("1. [pitfall] deploy-restart-symlink", out)
+        self.assertIn("body: Use restart.", out)
+        self.assertIn("evidence: restart, not reload", out)
+        self.assertEqual(out.count("close note:"), 1)
+        self.assertIn(str(self.shared / "systemd-symlink-restart.md"), out)
+        self.assertIn("evidence: none found", out)
+        self.assertEqual(len(self.names()), 3)  # reading changes nothing
+
+        out = self.cli("pending", "--review", "--limit", "1").stdout
+        self.assertIn("1 of 3 candidates (2 more after these)", out)
+        self.assertNotIn("unrelated-topic", out)
+
+    def test_drop_items_keeps_the_rest_and_the_file_goes_with_the_last(self):
+        self.assertIn("1 left", self.cli("pending", "--drop", "a.json", "--items", "1,3").stdout)
+        self.assertEqual(self.names(), ["unrelated-topic"])
+        self.assertEqual(json.loads(self.file.read_text(encoding="utf-8"))["session_id"], "sess-a")
+        for bad in ("2", "0", "x"):
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.cli("pending", "--drop", "a.json", "--items", bad)
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.cli("pending", "--items", "1")
+        self.assertEqual(self.names(), ["unrelated-topic"])
+        self.cli("pending", "--drop", "a.json", "--items", "1")
+        self.assertFalse(self.file.exists())
+        self.assertIn("No pending candidates.", self.cli("pending", "--review").stdout)
+
+    def test_reflect_prompt_names_waiting_candidates(self):
+        def tenth_turn(sid):
+            for _ in range(10):
+                proc = run_hook("stop", self.project, self.shared,
+                                stdin=json.dumps({"session_id": sid}))
+            return json.loads(proc.stdout)["reason"]
+
+        self.assertIn("3 candidate(s) from earlier sessions wait", tenth_turn("with"))
+        self.file.unlink()
+        reason = tenth_turn("without")
+        self.assertNotIn("candidate(s)", reason)
+        self.assertTrue(reason.endswith('If nothing → respond "Nothing to record." only.'))
 
 
 class HookLaunchers(WorkerBase):
