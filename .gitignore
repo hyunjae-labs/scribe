@@ -4,3 +4,5 @@ __pycache__/
 .scribe/
 !.scribe/knowledge/
 !.scribe/knowledge/**
+!evals/fixture/project/.scribe/
+!evals/fixture/project/.scribe/**
