@@ -403,12 +403,18 @@ class StopPrompt(unittest.TestCase):
 
 
 class ScribeCli(Folders):
-    def cli(self, *args):
+    def cli(self, *args, check=True):
         env = dict(os.environ, SCRIBE_SHARED_DIR=str(self.shared))
         env.pop("CLAUDE_PROJECT_DIR", None)
         return subprocess.run([sys.executable, str(ROOT / "scripts" / "scribe.py"), "--project",
                                str(self.project), *args], env=env, capture_output=True, text=True,
-                              check=True).stdout
+                              check=check).stdout
+
+    def cli_result(self, *args):
+        env = dict(os.environ, SCRIBE_SHARED_DIR=str(self.shared))
+        env.pop("CLAUDE_PROJECT_DIR", None)
+        return subprocess.run([sys.executable, str(ROOT / "scripts" / "scribe.py"), "--project",
+                               str(self.project), *args], env=env, capture_output=True, text=True)
 
     def test_search_ranks_spelling_variants(self):
         note(self.shared, "zsh-is-the-mac-shell", "The Mac Bash tool runs zsh; echo ===== fails")
@@ -497,6 +503,69 @@ class ScribeCli(Folders):
         write_log(self.project / ".scribe" / "hits.jsonl", [{"t": iso(time.time() - 10 * 86400),
                                                              "kind": "start"}])
         self.assertIn("project: not judged yet; Reads are logged since", self.cli("garden"))
+
+    def test_search_fuzzy_fallback_helps_typos_conservatively(self):
+        note(self.knowledge, "webhook-idempotency",
+             "Store an idempotency key to skip duplicate webhook events")
+        out = self.cli("search", "idempotancy")
+        self.assertIn("1. webhook-idempotency — project", out)
+        self.assertIn("idempotancy (fuzzy ≈ idempotency)", out)
+        # Correctly spelled exact term still scores as exact (no fuzzy marker).
+        exact = self.cli("search", "idempotency")
+        self.assertIn("matched: idempotency", exact)
+        self.assertNotIn("fuzzy", exact)
+
+    def test_search_fuzzy_fallback_keeps_negative_queries_empty(self):
+        note(self.knowledge, "pg-deadlock", "Sort rows before a bulk upsert to avoid deadlock")
+        note(self.shared, "webhook-hmac", "Verify webhook callbacks with HMAC-SHA256")
+        for args in (["kubernetes", "k8s"], ["terraform"], ["graphql"], ["grahpql"], ["terrafom"]):
+            self.assertIn("No note matches any of: " + ", ".join(args), self.cli("search", *args))
+        # A typo with no close neighbour in the notes stays unmatched.
+        note(self.knowledge, "stripe-duplicate", "Stripe delivers events more than once; skip repeats")
+        self.assertIn("No note matches any of: idempotancy", self.cli("search", "idempotancy"))
+        # A close typo does match (deadlock -> dedlock).
+        self.assertIn("1. pg-deadlock", self.cli("search", "dedlock"))
+
+    def test_lint_accepts_legacy_notes_and_valid_optional_fields(self):
+        note(self.shared, "legacy-note", "legacy", updated="2026-01-01",
+             extra=["triggers:", "  Bash: 'echo\\s+='"])
+        note(self.knowledge, "old-note", "older decision", updated="2026-01-01")
+        note(self.knowledge, "new-note", "current decision", updated="2026-11-01",
+             extra=["source: PR #12", "verified: 2026-11-01", "confidence: high",
+                    "supersedes: old-note"])
+        note(self.knowledge, "bool-note", "b", extra=["verified: no", "confidence: medium",
+                                                     "source: https://example.test/x"])
+        res = self.cli_result("lint")
+        self.assertEqual(res.returncode, 0, res.stdout)
+        self.assertIn("scribe schema lint — 4 notes checked", res.stdout)
+        self.assertIn("No schema problems.", res.stdout)
+
+    def test_lint_reports_schema_and_frontmatter_problems(self):
+        note(self.knowledge, "target", "ok", updated="2026-11-01")
+        note(self.knowledge, "bad-values", "b",
+             extra=["confidence: certain", "verified: maybe", "source:"])
+        note(self.knowledge, "bad-supersedes", "b",
+             extra=["supersedes: missing-note, bad-supersedes"])
+        note(self.knowledge, "valid-date", "b", extra=["verified: 2026-11-01", "confidence: low"])
+        self.knowledge.mkdir(parents=True, exist_ok=True)
+        (self.knowledge / "unclosed.md").write_text(
+            "---\nname: unclosed\ndescription: no end\nupdated: 2026-11-01\n", encoding="utf-8")
+        (self.knowledge / "malformed.md").write_text(
+            "---\nname: malformed\nthis line has no colon\nupdated: 2026-11-01\nupdated: 2026-11-02\n---\n\nBody\n",
+            encoding="utf-8")
+        res = self.cli_result("lint")
+        self.assertEqual(res.returncode, 1)
+        out = res.stdout
+        self.assertIn("confidence `certain` must be high, medium or low", out)
+        self.assertIn("verified `maybe` must be true, false, yes, no or a YYYY-MM-DD date", out)
+        self.assertIn("project/bad-values: source is present but empty", out)
+        self.assertIn("supersedes target `missing-note` is not a known note", out)
+        self.assertIn("supersedes `bad-supersedes` points to the note itself", out)
+        self.assertIn("project/unclosed: front matter has no closing `---`", out)
+        self.assertIn("project/malformed: front matter line 3 has no `key: value` colon", out)
+        self.assertIn("front matter key `updated` is duplicated", out)
+        self.assertNotIn("valid-date", out.split("schema problem")[0])
+        self.assertIn("schema problem(s) found.", out)
 
 
 if __name__ == "__main__":

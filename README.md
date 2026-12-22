@@ -148,7 +148,7 @@ scribe/
 │   ├── run-hook.cmd        ← cross-platform wrapper (Windows + Unix)
 │   └── hooks.json          ← Claude Code hook registration
 ├── scripts/
-│   ├── scribe.py           ← search and garden reports for the skills
+│   ├── scribe.py           ← search, garden reports and schema lint for the skills
 │   └── eval_search.py      ← search benchmark runner (see evals/README.md)
 ├── skills/
 │   ├── scribe-review/
@@ -170,6 +170,12 @@ scribe/
 
 Search benchmark on a checked-in synthetic fixture (not part of the unit tests):
 `python3 scripts/eval_search.py` — see [`evals/README.md`](evals/README.md).
+
+Notes may add optional provenance fields to front matter when known: `source`,
+`verified` (`true`/`false`/`yes`/`no` or `YYYY-MM-DD`), `confidence`
+(`high`/`medium`/`low`) and `supersedes` (a note slug). Existing notes without
+them stay valid. `python3 scripts/scribe.py --project <dir> lint` checks those
+fields and malformed front matter, and exits 1 when any note has a problem.
 
 ---
 
