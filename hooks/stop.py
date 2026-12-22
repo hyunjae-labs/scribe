@@ -6,15 +6,13 @@ The count is kept per session in .scribe/turns/ (see _scribe_turns).
 """
 import json
 import logging
+import os
 import sys
 
 from datetime import date
 import _scribe_turns as turns
 from _scribe_paths import LOG_FILE, TURNS_DIR, KNOWLEDGE_DIR, SHARED_DIR, ensure_dirs
 
-ensure_dirs()
-logging.basicConfig(filename=str(LOG_FILE), level=logging.INFO,
-                    format="%(asctime)s %(levelname)s %(message)s")
 try:
     sys.stdout.reconfigure(encoding="utf-8")  # Windows pipes default to the local code page
 except Exception:
@@ -81,6 +79,11 @@ If nothing → respond "Nothing to record." only."""
 
 
 def main() -> None:
+    if os.environ.get("SCRIBE_WORKER") == "1":
+        sys.exit(0)  # recursion guard: never run inside the worker's own claude -p session
+    ensure_dirs()
+    logging.basicConfig(filename=str(LOG_FILE), level=logging.INFO,
+                        format="%(asctime)s %(levelname)s %(message)s")
     try:
         raw = sys.stdin.read()
         data = json.loads(raw) if raw.strip() else {}

@@ -24,7 +24,7 @@ Version **0.5.2** — see [Changes](#changes). How scribe pairs with [lore](http
 
 ## What it does
 
-Three hooks and three skills, in three layers.
+Five hooks and three skills, in three layers.
 
 **Find what is known**
 
@@ -33,13 +33,14 @@ Three hooks and three skills, in three layers.
 
 **Write it down**
 
-3. **Stop hook** — Counts this session's turns. Every 10th turn, and at the first turn end after the conversation was compacted, injects a `[SCRIBE] Reflect...` prompt asking Claude whether anything from the last turns should be recorded, and where. Each session keeps its own count, so sessions open in the same project neither reset nor share it, and a long session that compacts before ten turns is still reviewed. If nothing fits → Claude responds `"Nothing to record."` and moves on.
-4. **`/scribe-review` skill** — Run by the reflect prompt (or invoked manually). Follows the project's own record rules (CLAUDE.md / AGENTS.md) when it has them, searches before writing so an existing note is updated instead of duplicated, checks status statements before bumping `updated:`, keeps the project map in step, and asks before writing unless the user or the project says records need no approval.
+3. **Stop hook** — Counts this session's turns. Every 10th turn, and at the first turn end after the conversation was compacted, injects a `[SCRIBE] Reflect...` prompt asking Claude whether anything from the last turns should be recorded, and where. Each session keeps its own count, so sessions open in the same project neither reset nor share it, and a long session that compacts before ten turns is still reviewed. If nothing fits → Claude responds `"Nothing to record."` and moves on. (Kept as the in-session fallback.)
+4. **Background extraction worker** — `PreCompact` and `SessionEnd` hooks spawn `scripts/extract_worker.py` detached and return immediately; the detached worker never blocks or breaks a session. It reads only the transcript lines after this session's cursor (`.scribe/cursors/<session>.json`), slice by slice until the end (at most 20 model calls per worker; the rest waits for the next trigger), asks a headless Claude (`claude -p --model $SCRIBE_WORKER_MODEL`, default `haiku`, with no tools, no MCP servers and none of your settings, and `SCRIBE_WORKER=1` in the child env so scribe's own hooks exit at once) for a strict JSON list of candidate notes, and gates them with plain code, no LLM: a non-empty `evidence_quote` must be a literal substring of the extracted transcript slice (whitespace-normalised), and `source:` is checked with the same rules as `scribe.py verify` (file/line, `http(s)` syntax, `lore://` URI). Accepted candidates go to `.scribe/pending/<session>-<timestamp>.json` atomically; active notes are never touched. A `.scribe/worker.lock` PID lock keeps one worker per project (a stale lock from a dead PID is recovered), and the cursor advances only after a clean run: a missing `claude` CLI, a runner error/timeout or unparseable JSON leaves it in place so the next trigger retries (a slice that gets unparseable JSON three times is skipped). At `SessionStart`, one detached worker goes through every session whose cursor is still behind its transcript (crash recovery), and unreviewed pending candidates add one line to the session notice. `python3 scripts/scribe.py --project <dir> pending` lists them (`--drop <file>` or `--clear` removes them).
+5. **`/scribe-review` skill** — Run by the reflect prompt (or invoked manually). Follows the project's own record rules (CLAUDE.md / AGENTS.md) when it has them, searches before writing so an existing note is updated instead of duplicated, checks status statements before bumping `updated:`, keeps the project map in step, and asks before writing unless the user or the project says records need no approval.
 
 **Measure and tidy**
 
-5. **PreToolUse hook** — Runs on Read only. A Read of a shared or project note is logged as a use: `.scribe/hits.jsonl` for this project's notes, `.hits.jsonl` in the shared folder for shared notes. The tool call itself goes on unchanged. Nothing in the logs leaves your machine, and they hold note names and times — not the tool input.
-6. **`/scribe-garden` skill** — Once a month: merges duplicate notes, re-checks old status claims, and proposes pruning notes that no session opened in 60 days. Session start reminds you when a month has passed.
+6. **PreToolUse hook** — Runs on Read only. A Read of a shared or project note is logged as a use: `.scribe/hits.jsonl` for this project's notes, `.hits.jsonl` in the shared folder for shared notes. The tool call itself goes on unchanged. Nothing in the logs leaves your machine, and they hold note names and times — not the tool input.
+7. **`/scribe-garden` skill** — Once a month: merges duplicate notes, re-checks old status claims, and proposes pruning notes that no session opened in 60 days. Session start reminds you when a month has passed.
 
 ---
 
@@ -102,7 +103,10 @@ When scribe runs in any project, it creates:
     ├── hits.jsonl       ← Reads of this project's notes, for /scribe-garden
     ├── garden_last      ← date of the last /scribe-garden
     ├── hook.log         ← hook execution log
-    └── turns/*.json     ← Stop hook turn count, one file per session (removed after 14 days)
+    ├── turns/*.json     ← Stop hook turn count, one file per session (removed after 14 days)
+    ├── cursors/*.json   ← extraction worker cursor per session (transcript path + byte offset)
+    ├── pending/*.json   ← verified candidate notes waiting for review (never active notes)
+    └── worker.lock      ← PID lock so one extraction worker runs per project
 ```
 
 Shared notes live outside any project, in `~/.claude/scribe/shared/*.md` (created on first run), with their own `.hits.jsonl` and `.garden_last`.
@@ -129,6 +133,10 @@ Add to project `.gitignore`:
 
 `SCRIBE_MAP_BUDGET` (default `1500`) — most characters of the project map (at most half of the catalog budget).
 
+`SCRIBE_WORKER_MODEL` (default `haiku`) — model passed to `claude -p --model` by the background extraction worker.
+
+`SCRIBE_WORKER_TIMEOUT` (default `120`) — seconds before one `claude -p` call is abandoned; the cursor stays in place so the next trigger retries.
+
 ---
 
 ## Plugin layout
@@ -142,13 +150,18 @@ scribe/
 │   ├── _scribe_core.py     ← notes, the project map, hits logs (import-light)
 │   ├── _scribe_paths.py    ← shared path resolver
 │   ├── _scribe_turns.py    ← per-session turn count
-│   ├── session_start.py    ← updates the turn count, shows the map, lists note titles
+│   ├── _scribe_worker.py   ← incremental worker: cursor, transcript extraction, verification, PID lock
+│   ├── _scribe_launch.py   ← shared detached launcher for PreCompact / SessionEnd
+│   ├── session_start.py    ← updates the turn count, shows the map, lists note titles, crash-recovery sweep
 │   ├── pre_tool_use.py     ← logs a Read of a note as a use (runs on Read only)
-│   ├── stop.py             ← counts turns, injects reflect prompt every 10 and after a compaction
+│   ├── pre_compact.py      ← spawns the extraction worker detached (PreCompact)
+│   ├── stop.py             ← counts turns, injects reflect prompt every 10 and after a compaction (fallback)
+│   ├── session_end.py      ← spawns the extraction worker detached (SessionEnd)
 │   ├── run-hook.cmd        ← cross-platform wrapper (Windows + Unix)
 │   └── hooks.json          ← Claude Code hook registration
 ├── scripts/
-│   ├── scribe.py           ← search, garden, lint and verify for the skills and users
+│   ├── scribe.py           ← search, garden, lint, verify and pending for the skills and users
+│   ├── extract_worker.py   ← detached worker entrypoint (always exits 0)
 │   └── eval_search.py      ← search benchmark runner (see evals/README.md)
 ├── skills/
 │   ├── scribe-review/
@@ -167,7 +180,8 @@ scribe/
 │   ├── search_queries.json ← 20 labeled queries for the search benchmark
 │   └── fixture/            ← synthetic project + shared notes used by the benchmark
 └── tests/
-    └── test_hooks.py       ← runs the hooks through run-hook.cmd and the scripts (python3 -m unittest)
+    ├── test_hooks.py       ← runs the hooks through run-hook.cmd and the scripts (python3 -m unittest)
+    └── test_worker.py      ← extraction worker: cursor, verification, lock, hooks (mock runner)
 ```
 
 Search benchmark on a checked-in synthetic fixture (not part of the unit tests):
@@ -188,6 +202,12 @@ exit 1 when they find a problem.
 ---
 
 ## Changes
+
+**Unreleased** — Incremental background extraction worker.
+- New `PreCompact` and `SessionEnd` hooks spawn `scripts/extract_worker.py` detached (exit 0 at once). A per-session cursor under `.scribe/cursors/` means each run reads only new transcript text turns; tool dumps are skipped. `SCRIBE_WORKER_MODEL` defaults to `haiku`; the child `claude -p` runs with `SCRIBE_WORKER=1`, and every scribe hook exits immediately when that variable is set (no recursion).
+- Candidates are verified deterministically before landing in `.scribe/pending/`: `evidence_quote` must be a literal substring of the transcript slice (normalised whitespace only; fabricated quotes are rejected) and `source:` reuses `scribe.py verify` rules. Active notes are never touched; the cursor advances only after a clean run, so a missing `claude` CLI, timeout, runner error or bad JSON retries next trigger (bad JSON three times for one slice skips it). A stale PID lock is recovered.
+- The child `claude -p` gets no tools, no MCP servers and no user or project settings, since the transcript it reads can hold untrusted text. A login that depends on `settings.json` (`apiKeyHelper`, `env`) therefore does not reach it; set those variables in the shell.
+- `SessionStart` sweeps cursors still behind an existing transcript (crash recovery) and prints one line when pending candidates wait. New `scribe.py pending [--drop FILE | --clear]` lists and clears them. The `Stop` hook is unchanged as the in-session fallback.
 
 **0.5.2** — Moved to github.com/hyunjae-labs/scribe; install with `/plugin marketplace add hyunjae-labs/scribe`. No code changes.
 

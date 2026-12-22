@@ -5,13 +5,17 @@
   python3 scripts/scribe.py garden --done
   python3 scripts/scribe.py lint
   python3 scripts/scribe.py verify
+  python3 scripts/scribe.py pending [--drop FILE | --clear]
 
 The project is --project, else CLAUDE_PROJECT_DIR, else the current directory;
 shared notes are SCRIBE_SHARED_DIR, else ~/.claude/scribe/shared. Search, garden,
-lint and verify only read, except `garden --done`, which records the date of the
-run and drops hit lines older than a year. Search leaves out notes another note
-supersedes unless --include-superseded is given. `lint` exits 1 when a note has a
-schema problem; `verify` exits 1 when a checkable `source:` is broken or missing.
+lint, verify and pending only read, except `garden --done`, which records the
+date of the run and drops hit lines older than a year, and `pending --drop <file>`
+or `pending --clear`, which remove pending candidate files. Search leaves out
+notes another note supersedes unless --include-superseded is given. `lint` exits 1
+when a note has a schema problem; `verify` exits 1 when a checkable `source:` is
+broken or missing. `pending` lists candidate notes the background extraction
+worker verified into .scribe/pending/ for review.
 """
 import argparse
 import datetime
@@ -588,6 +592,90 @@ def verify(dirs):
     return "\n".join(lines), counts["broken"]
 
 
+# ---------------------------------------------------------------- pending
+
+def _read_pending_file(path):
+    """(candidate list or None, meta dict) for one .scribe/pending/*.json file."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return None, {}
+    if isinstance(data, dict):
+        items = data.get("candidates")
+        meta = {k: data.get(k) for k in ("session_id", "created_at", "model") if data.get(k)}
+    else:
+        items, meta = data, {}
+    if not isinstance(items, list):
+        return None, meta
+    return [c for c in items if isinstance(c, dict)], meta
+
+
+def pending(dirs, drop=None, clear=False):
+    """List (and optionally remove) verified candidate note files waiting in
+    .scribe/pending/. Never edits active notes."""
+    folder = dirs.pending
+    removed = []
+    if clear or drop:
+        try:
+            names = sorted(n for n in os.listdir(folder) if n.endswith(".json"))
+        except OSError:
+            names = []
+        if clear:
+            targets = names
+        else:
+            wanted = os.path.basename(str(drop))
+            targets = [n for n in names if n == wanted]
+            if not targets:
+                return f"No pending file named `{wanted}` in .scribe/pending/."
+        for name in targets:
+            try:
+                os.remove(os.path.join(folder, name))
+                removed.append(name)
+            except OSError:
+                pass
+    try:
+        names = sorted(n for n in os.listdir(folder) if n.endswith(".json"))
+    except OSError:
+        names = []
+    total_files = total_candidates = 0
+    body = []
+    for name in names:
+        items, meta = _read_pending_file(os.path.join(folder, name))
+        if items is None:
+            body.append(f"- {name}: unreadable JSON (ignored)")
+            continue
+        total_files += 1
+        total_candidates += len(items)
+        extra = ", ".join(f"{k} {meta[k]}" for k in ("session_id", "created_at", "model") if k in meta)
+        body.append(f"- {name} ({len(items)} candidate{'' if len(items) == 1 else 's'}"
+                    + (f"; {extra}" if extra else "") + ")")
+        for cand in items:
+            cname = str(cand.get("name") or "?")
+            ctype = str(cand.get("type") or "?")
+            desc = " ".join(str(cand.get("description") or "").split())
+            flags = []
+            if "evidence_verified" in cand:
+                flags.append("evidence " + ("verified" if cand.get("evidence_verified") else "unverified"))
+            source = str(cand.get("source") or "").strip()
+            if source:
+                status = str(cand.get("source_status") or "").strip()
+                flags.append(f"source {status}: {source}" if status else f"source: {source}")
+            supersedes = str(cand.get("supersedes") or "").strip()
+            if supersedes:
+                flags.append(f"supersedes: {supersedes}")
+            tail = " (" + ", ".join(flags) + ")" if flags else ""
+            body.append(f"  - [{ctype}] {cname} — {desc or '(no description)'}{tail}")
+    head = (f"scribe pending — {total_files} file{'' if total_files == 1 else 's'}, "
+            f"{total_candidates} candidate{'' if total_candidates == 1 else 's'}")
+    if removed:
+        head += (f" (removed {len(removed)} file{'' if len(removed) == 1 else 's'}: "
+                 f"{', '.join(removed)})")
+    lines = [head]
+    lines += body if body else ["No pending candidates."]
+    return "\n".join(lines)
+
+
 def main(argv=None):
     try:
         sys.stdout.reconfigure(encoding="utf-8")
@@ -610,6 +698,9 @@ def main(argv=None):
     g.add_argument("--done", action="store_true", help="record the run and trim old hit lines")
     sub.add_parser("lint", help="check front matter and the optional provenance fields")
     sub.add_parser("verify", help="check source: links deterministically (files, URLs, lore://)")
+    p = sub.add_parser("pending", help="list verified candidate notes waiting in .scribe/pending/")
+    p.add_argument("--drop", metavar="FILE", default="", help="remove one pending file by name")
+    p.add_argument("--clear", action="store_true", help="remove every pending file")
     args = ap.parse_args(argv)
     dirs = core.Dirs(project=args.project or None)
     if args.cmd == "search":
@@ -625,6 +716,8 @@ def main(argv=None):
         print(report)
         if count:
             sys.exit(1)
+    elif args.cmd == "pending":
+        print(pending(dirs, drop=args.drop or None, clear=args.clear))
     elif args.done:
         print(garden_done(dirs))
     else:

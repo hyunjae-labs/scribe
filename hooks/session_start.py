@@ -17,23 +17,24 @@ front-loaded every session). Within CATALOG_BUDGET characters the hook puts:
    (a count line says how many). When the list does not fit, descriptions get
    shorter, then the project's titles give way to one pointer line (count +
    where to search);
-3. a line when /scribe-garden is due.
+3. a line when /scribe-garden is due, and one line when .scribe/pending/ holds
+   verified candidate notes from the background extraction worker.
 It also starts the hits logs, so /scribe-garden knows since when Reads of notes
-were counted.
+were counted. For crash recovery, a cursor in .scribe/cursors/ still behind an
+existing transcript gets a detached extraction worker spawned.
 """
 import json
 import logging
+import os
 import sys
 from pathlib import Path
 
 import _scribe_core as core
 import _scribe_turns as turns
+import _scribe_worker as worker
 from _scribe_paths import (CATALOG_BUDGET, DIRS, KNOWLEDGE_DIR, LEGACY_TURN_COUNT_FILE, LOG_FILE,
                            MAP_BUDGET, PROJECT_ROOT, SHARED_DIR, TURNS_DIR, ensure_dirs)
 
-ensure_dirs()
-logging.basicConfig(filename=str(LOG_FILE), level=logging.INFO,
-                    format="%(asctime)s %(levelname)s %(message)s")
 try:
     sys.stdout.reconfigure(encoding="utf-8")  # Windows pipes default to the local code page
 except Exception:
@@ -153,10 +154,22 @@ def extra_lines(has_notes: dict) -> list:
     if due is not None:
         lines.append(f"scribe: notes not gardened for {due} days. /scribe-garden merges duplicates, "
                      "re-checks status claims, and proposes notes to prune.")
+    try:
+        _, pending_count = worker.count_pending(os.path.join(DIRS.scribe, "pending"))
+        if pending_count:
+            noun = "note" if pending_count == 1 else "notes"
+            lines.append(f"({pending_count} pending candidate {noun} — run scribe.py pending to review)")
+    except Exception:
+        pass
     return lines
 
 
 def main() -> None:
+    if os.environ.get("SCRIBE_WORKER") == "1":
+        sys.exit(0)  # recursion guard: never run inside the worker's own claude -p session
+    ensure_dirs()
+    logging.basicConfig(filename=str(LOG_FILE), level=logging.INFO,
+                        format="%(asctime)s %(levelname)s %(message)s")
     try:
         raw = sys.stdin.read()
         data = json.loads(raw) if raw.strip() else {}
@@ -174,6 +187,13 @@ def main() -> None:
         LEGACY_TURN_COUNT_FILE.unlink(missing_ok=True)
     except Exception as e:
         logging.error("session_start: turn count failed: %s", e)
+
+    try:  # crash recovery: prior sessions whose worker never finished
+        spawned = worker.spawn_unfinished(DIRS.project)
+        if spawned:
+            logging.info("session_start: crash-recovery sweep spawned %d worker(s)", spawned)
+    except Exception as e:
+        logging.error("session_start: worker sweep failed: %s", e)
 
     try:
         for scope in ("shared", "project"):
