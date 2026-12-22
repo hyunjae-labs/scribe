@@ -25,6 +25,8 @@ class Dirs:
         self.project = project or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()
         self.scribe = os.path.join(self.project, ".scribe")
         self.knowledge = os.path.join(self.scribe, "knowledge")
+        self.cursors = os.path.join(self.scribe, "cursors")    # extraction worker cursor per session
+        self.pending = os.path.join(self.scribe, "pending")    # verified candidate notes to review
         self.shared = os.path.expanduser(shared or os.environ.get("SCRIBE_SHARED_DIR")
                                          or os.path.join("~", ".claude", "scribe", "shared"))
 

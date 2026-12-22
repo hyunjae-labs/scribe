@@ -83,25 +83,64 @@ back into `scribe` as a note, with `supersedes:` when it replaces an older one.
 The link stays one-way: scribe cites lore by `source:`; lore never depends on
 scribe.
 
+## Background extraction worker
+
+Alongside the in-session Stop hook (kept unchanged as the fallback), scribe
+runs an incremental worker outside the conversation:
+
+- **Triggers** — `PreCompact` and `SessionEnd` hooks spawn
+  `scripts/extract_worker.py` detached and exit 0 immediately, so a session is
+  never blocked. At `SessionStart`, any cursor in `.scribe/cursors/` that is
+  still behind an existing transcript gets a detached worker (crash recovery),
+  and unreviewed pending candidates add one line to the session notice.
+- **Cursor** — `.scribe/cursors/<safe-sid>.json` holds
+  `{session_id, transcript_path, offset, updated_at}`. A run reads only
+  complete JSONL lines after `offset` (a truncated, replaced or misaligned
+  file resets to 0; over-long tool dumps are skipped; text per run is capped)
+  and extracts only user/assistant text turns.
+- **Runner** — `claude -p --model $SCRIBE_WORKER_MODEL --output-format json
+  --no-session-persistence` (default model `haiku`; `SCRIBE_WORKER_TIMEOUT`
+  defaults to 120 s), with `SCRIBE_WORKER=1` in the child env. Every scribe
+  hook exits 0 immediately when that variable is set, so the worker's own
+  Claude session cannot trigger scribe again.
+- **Deterministic gate (no LLM)** — a candidate is accepted only when a
+  non-empty `evidence_quote` is a literal substring of the extracted
+  transcript slice (whitespace-normalised only; fabricated quotes are
+  rejected) and `source:`, when given, passes the same check as `verify`
+  (missing file or out-of-range line, bad URL or malformed `lore://` rejects;
+  free text is skipped). Empty quotes are kept but marked
+  `evidence_verified: false`.
+- **Output** — accepted candidates are written atomically to
+  `.scribe/pending/<session-prefix>-<timestamp>.json`; active notes are never
+  edited. `python3 scripts/scribe.py --project <dir> pending` lists them
+  (`--drop <file>` / `--clear` removes them).
+- **Crash safety** — a `.scribe/worker.lock` PID lock allows one worker per
+  project and recovers a stale lock from a dead PID. The cursor advances only
+  after a clean run: a missing `claude` CLI, timeout, runner error or
+  unparseable JSON exits 0 and leaves the cursor untouched so the next trigger
+  retries.
+
 ## Scope: why scribe is a local plugin today
 
-scribe is a Claude Code plugin: three hooks, no daemon, no database, no API
-calls. Its whole state is files — notes in the repository
-(`.scribe/knowledge/`), shared notes in `~/.claude/scribe/shared/`, and a
-per-project hits log.
+scribe is a Claude Code plugin: no daemon, no database, no server. Its whole
+state is files — notes in the repository (`.scribe/knowledge/`), shared notes
+in `~/.claude/scribe/shared/`, a per-project hits log, worker cursors and
+pending candidates. The background worker is the only piece that leaves the
+session; it calls the locally installed `claude` CLI and writes only to
+`.scribe/`.
 
-That is the right shape while extraction is driven by the session itself: every
-tenth turn the Stop hook asks the agent to reflect and route what it learned.
 The natural upgrade path for a multi-user service keeps the same contract and
 changes only the trigger and the gate:
 
-1. **Event-driven extraction** — run on session end or an idle timeout, in the
-   background, instead of inside the live conversation.
-2. **Deterministic evidence check** — accept a candidate note only when its
-   `source:` verifies (file and line exist, `lore://` chunk exists) or a test
-   or command proves it.
-3. **Confidence gate** — write automatically above the gate, ask a human below
-   it.
+1. **Event-driven extraction** — done locally by the background worker
+   (PreCompact, SessionEnd, SessionStart crash recovery); a service would run
+   the same cursor + runner on session end or an idle timeout.
+2. **Deterministic evidence check** — done locally in the worker
+   (`evidence_quote` literal check + `source:` verify); a service would add
+   tests or command proof.
+3. **Confidence gate** — pending candidates wait for review today
+   (`scribe.py pending`); a service could write above a confidence gate
+   automatically and ask a human below it.
 
 The two-layer split, `supersedes`, `source:` and `verify` are exactly the pieces
-that step reuses.
+the worker reuses.

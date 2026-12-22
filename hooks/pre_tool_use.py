@@ -40,6 +40,8 @@ def log_note_read(dirs, path, session: str) -> None:
 
 
 def main() -> None:
+    if os.environ.get("SCRIBE_WORKER") == "1":
+        return  # recursion guard: never log Reads inside the worker's own claude -p session
     dirs = core.Dirs()
     try:
         data = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace") or "{}")
