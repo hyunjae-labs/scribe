@@ -271,14 +271,15 @@ class WorkerCrashSafety(WorkerBase):
         res = worker.process_session(str(self.project), "sess-crash", str(self.transcript),
                                      runner=failing)
         self.assertEqual(res["status"], "runner_error")
-        self.assertFalse(cursor_path.exists())
+        self.assertEqual(self.cursor("sess-crash")["offset"], 0)  # registered for the sweep
         self.assertFalse((self.scribe / "pending").exists())
 
         for bad in ("not json at all", '{"type": "pitfall"}', "[] trailing", ""):
+            cursor_path.unlink()  # each answer is a first failure
             res = worker.process_session(str(self.project), "sess-crash", str(self.transcript),
                                          runner=lambda p, m, b=bad: b)
             self.assertEqual(res["status"], "parse_error", bad)
-            self.assertFalse(cursor_path.exists(), bad)
+            self.assertEqual(self.cursor("sess-crash")["offset"], 0, bad)
 
         res = worker.process_session(str(self.project), "sess-crash", str(self.transcript),
                                      runner=lambda p, m: "[]")
@@ -316,7 +317,7 @@ class WorkerCrashSafety(WorkerBase):
         res = worker.process_session(str(self.project), "sess-env", str(self.transcript),
                                      runner=timed_out)
         self.assertEqual(res["status"], "runner_timeout")
-        self.assertFalse((self.scribe / "cursors" / "sess-env.json").exists())
+        self.assertEqual(self.cursor("sess-env")["offset"], 0)
 
 
 class WorkerVerification(WorkerBase):
@@ -445,6 +446,146 @@ class WorkerPidLock(WorkerBase):
         self.assertFalse(lock.exists())
 
 
+# ---------------------------------------------------------------- whole transcripts
+
+def tool_result_event(size):
+    return {"type": "user", "message": {"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": "t", "content": "x" * size}]}}
+
+
+class WorkerDrain(WorkerBase):
+    def run_worker(self, sid="", path="", runner=None, **kw):
+        kw.setdefault("lock_wait", 0)
+        return worker.run_worker(str(self.project), sid, str(path), runner=runner, **kw)
+
+    def test_no_turn_is_lost_between_tool_dumps(self):
+        """Shaped like a real transcript: lines of very mixed size, most of it tool output."""
+        events = []
+        for i in range(120):
+            events += [tool_result_event((i * 997) % 9000), user_event("marker-%03d " % i + "k" * 400)]
+            if i % 40 == 0:
+                events.append(tool_result_event(300000))
+        write_transcript(self.transcript, events)
+        prompts = []
+        res = self.run_worker("s-all", self.transcript, lambda p, m: prompts.append(p) or "[]")
+        joined = "\n".join(prompts)
+        for i in range(120):
+            self.assertEqual(joined.count("marker-%03d" % i), 1, i)
+        self.assertEqual(res["chunks"], len(prompts))
+        self.assertLess(len(prompts), 8)  # tool output does not use up the slices
+        self.assertEqual(self.cursor("s-all")["offset"], self.transcript.stat().st_size)
+
+    def test_over_long_line_is_skipped_and_the_next_turn_kept(self):
+        write_transcript(self.transcript, [user_event("before"), tool_result_event(5000),
+                                           user_event("after")])
+        read = worker.read_new_turns(str(self.transcript), 0, max_line_bytes=1000)
+        self.assertEqual([t for _, t in read["turns"]], ["before", "after"])
+        self.assertEqual(read["new_offset"], self.transcript.stat().st_size)
+
+    def test_line_still_being_written_is_left_for_the_next_run(self):
+        write_transcript(self.transcript, [user_event("one")])
+        complete = self.transcript.stat().st_size
+        rest = json.dumps(user_event("two")) + "\n"
+        with open(self.transcript, "a", encoding="utf-8") as f:
+            f.write(rest[:20])
+        read = worker.read_new_turns(str(self.transcript), 0)
+        self.assertEqual(read["new_offset"], complete)
+        with open(self.transcript, "a", encoding="utf-8") as f:
+            f.write(rest[20:])
+        read = worker.read_new_turns(str(self.transcript), complete)
+        self.assertFalse(read["reset"])
+        self.assertEqual(read["turns"], [("user", "two")])
+
+    def test_meta_and_compact_summary_turns_are_ignored(self):
+        write_transcript(self.transcript, [dict(user_event("skill body"), isMeta=True),
+                                           dict(user_event("summary"), isCompactSummary=True),
+                                           user_event("real")])
+        self.assertEqual(worker.read_new_turns(str(self.transcript), 0)["turns"], [("user", "real")])
+
+    def test_failed_first_run_is_found_by_the_sweep(self):
+        write_transcript(self.transcript, [user_event("first run fails")])
+
+        def failing(prompt, model):
+            raise worker.RunnerError("claude CLI exited 1")
+
+        self.run_worker("s-first", self.transcript, failing)
+        self.assertEqual(worker.unfinished_sessions(str(self.project)),
+                         [("s-first", str(self.transcript))])
+        self.run_worker(runner=lambda p, m: "[]")
+        self.assertEqual(worker.unfinished_sessions(str(self.project)), [])
+
+    def test_unparseable_slice_is_skipped_after_three_tries(self):
+        write_transcript(self.transcript, [user_event("poison")])
+        calls = []
+
+        def prose(prompt, model):
+            calls.append(prompt)
+            return "Sure! []"
+
+        for _ in range(6):
+            self.run_worker("s-bad", self.transcript, prose)
+        self.assertEqual(len(calls), worker.MAX_PARSE_FAILURES)
+        cursor = self.cursor("s-bad")
+        self.assertEqual(cursor["offset"], self.transcript.stat().st_size)
+        self.assertNotIn("failures", cursor)
+        self.assertIn("slice skipped", (self.scribe / "hook.log").read_text(encoding="utf-8"))
+
+    def test_one_worker_drains_every_session_left_behind(self):
+        for i in range(4):
+            path = self.base / ("t%d.jsonl" % i)
+            write_transcript(path, [user_event("session-%d" % i)])
+            worker.save_cursor(str(self.scribe / "cursors"), "s%d" % i, str(path), 0)
+        prompts = []
+
+        def runner(prompt, model):
+            prompts.append(prompt)
+            return "no json" if "session-1" in prompt else "[]"
+
+        res = self.run_worker("s2", self.base / "t2.jsonl", runner)
+        self.assertEqual((res["status"], res["chunks"]), ("done", 4))
+        self.assertIn("session-2", prompts[0])  # its own session first
+        self.assertEqual([s for s, _ in worker.unfinished_sessions(str(self.project))], ["s1"])
+
+    def test_session_that_finds_the_lock_held_is_done_by_the_running_worker(self):
+        other = self.base / "other.jsonl"
+        write_transcript(self.transcript, [user_event("mine")])
+        write_transcript(other, [user_event("ended meanwhile")])
+        prompts = []
+
+        def runner(prompt, model):
+            prompts.append(prompt)
+            if len(prompts) == 1:
+                self.assertEqual(self.run_worker("late", other, runner)["status"], "locked")
+            return "[]"
+
+        self.run_worker("first", self.transcript, runner)
+        self.assertEqual(len(prompts), 2)
+        self.assertIn("ended meanwhile", prompts[1])
+
+    def test_model_calls_per_run_are_capped_and_the_rest_is_kept(self):
+        write_transcript(self.transcript, [user_event("%d " % i + "k" * 3900) for i in range(30)])
+        calls = []
+        self.run_worker("s-cap", self.transcript, lambda p, m: calls.append(p) or "[]", max_chunks=2)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(worker.unfinished_sessions(str(self.project))), 1)
+
+    def test_lock_not_refreshed_for_long_is_stale_even_with_a_live_pid(self):
+        lock = self.scribe / "worker.lock"
+        self.scribe.mkdir()
+        lock.write_text("%d\n" % os.getppid(), encoding="utf-8")  # a PID reused after a reboot
+        self.assertTrue(worker.lock_is_held(str(lock)))
+        old = time.time() - worker.LOCK_STALE_SECONDS - 1
+        os.utime(str(lock), (old, old))
+        self.assertFalse(worker.lock_is_held(str(lock)))
+        self.assertTrue(worker.acquire_lock(str(lock)))
+
+    def test_verbose_cli_output_still_gives_the_answer(self):
+        events = [{"type": "system"}, {"type": "result", "is_error": False, "result": "[]"}]
+        done = subprocess.CompletedProcess([], 0, stdout=json.dumps(events), stderr="")
+        with mock.patch.object(worker.subprocess, "run", return_value=done):
+            self.assertEqual(worker.default_runner("p", "haiku"), "[]")
+
+
 # ---------------------------------------------------------------- hooks / CLI
 
 class SessionStartSweepAndPending(WorkerBase):
@@ -468,7 +609,7 @@ class SessionStartSweepAndPending(WorkerBase):
 
         with mock.patch.object(worker, "spawn_worker", return_value=object()) as spawn:
             self.assertEqual(worker.spawn_unfinished(str(self.project)), 1)
-            spawn.assert_called_once_with(str(self.project), "old1", str(t1))
+            spawn.assert_called_once_with(str(self.project))
 
         sleeper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
         try:
@@ -585,9 +726,13 @@ class ExtractWorkerEntrypoint(WorkerBase):
                               env=env, capture_output=True, text=True, timeout=30)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         call = json.loads(fake_log.read_text(encoding="utf-8"))
+        argv = call["argv"]
         for token in ("-p", "--model", "haiku", "--output-format", "json",
-                      "--no-session-persistence"):
-            self.assertIn(token, call["argv"])
+                      "--no-session-persistence", "--strict-mcp-config"):
+            self.assertIn(token, argv)
+        # untrusted transcript text: no tools, no user settings (permission mode, hooks)
+        self.assertEqual(argv[argv.index("--tools") + 1], "")
+        self.assertEqual(argv[argv.index("--setting-sources") + 1], "")
         self.assertEqual(call["worker_env"], "1")
         self.assertIn("make release", call["prompt"])
         pending = list((self.scribe / "pending").glob("sess-fak-*.json"))
@@ -615,13 +760,12 @@ class ExtractWorkerEntrypoint(WorkerBase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(proc.stdout, "")
         cursor = self.scribe / "cursors" / "sess-noclaude.json"
-        self.assertFalse(cursor.exists())
+        self.assertEqual(self.cursor("sess-noclaude")["offset"], 0)
         self.assertFalse((self.scribe / "pending").exists())
         log = (self.scribe / "hook.log").read_text(encoding="utf-8")
         self.assertIn("claude CLI not found", log)
         self.assertFalse((self.scribe / "worker.lock").exists())
 
-        cursor.parent.mkdir(parents=True, exist_ok=True)
         cursor.write_text(json.dumps({"session_id": "sess-noclaude",
                                       "transcript_path": str(self.transcript),
                                       "offset": 5, "updated_at": ""}), encoding="utf-8")
@@ -715,7 +859,7 @@ class HookLaunchers(WorkerBase):
             self.assertLess(time.time() - started, 5.0, hook)  # returned immediately
             text = wait_for_log(log, "worker: session=%s claude CLI not found" % label)
             self.assertIn("worker: session=%s claude CLI not found" % label, text, hook)
-            self.assertFalse((self.scribe / "cursors" / (sid + ".json")).exists())
+            self.assertEqual(self.cursor(sid)["offset"], 0)  # the next sweep finds it
             self.assertTrue(wait_lock_gone(self.scribe / "worker.lock"))
 
     def test_hook_without_transcript_path_is_noop(self):

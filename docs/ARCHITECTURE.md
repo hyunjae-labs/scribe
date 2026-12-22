@@ -90,16 +90,21 @@ runs an incremental worker outside the conversation:
 
 - **Triggers** — `PreCompact` and `SessionEnd` hooks spawn
   `scripts/extract_worker.py` detached and exit 0 immediately, so a session is
-  never blocked. At `SessionStart`, any cursor in `.scribe/cursors/` that is
-  still behind an existing transcript gets a detached worker (crash recovery),
-  and unreviewed pending candidates add one line to the session notice.
+  never blocked. At `SessionStart`, one detached worker goes through every
+  cursor in `.scribe/cursors/` still behind an existing transcript (crash
+  recovery), and unreviewed pending candidates add one line to the session notice.
 - **Cursor** — `.scribe/cursors/<safe-sid>.json` holds
-  `{session_id, transcript_path, offset, updated_at}`. A run reads only
-  complete JSONL lines after `offset` (a truncated, replaced or misaligned
-  file resets to 0; over-long tool dumps are skipped; text per run is capped)
-  and extracts only user/assistant text turns.
+  `{session_id, transcript_path, offset, updated_at}`. It is
+  registered before the first model call, so a run that fails is found again.
+  A slice is the complete JSONL lines after `offset` up to 12k characters of
+  user/assistant text; tool output does not count towards the cap, and meta
+  turns and compaction summaries are left out. A truncated, replaced or
+  misaligned file resets to 0. A worker repeats slices to the end of the
+  transcript, then does the other sessions left behind, up to 20 model calls.
 - **Runner** — `claude -p --model $SCRIBE_WORKER_MODEL --output-format json
-  --no-session-persistence` (default model `haiku`; `SCRIBE_WORKER_TIMEOUT`
+  --no-session-persistence --tools "" --strict-mcp-config --setting-sources ""`:
+  the slice is untrusted text, so the child has no tools, MCP servers, or user
+  and project settings (permission mode, hooks) (default model `haiku`; `SCRIBE_WORKER_TIMEOUT`
   defaults to 120 s), with `SCRIBE_WORKER=1` in the child env. Every scribe
   hook exits 0 immediately when that variable is set, so the worker's own
   Claude session cannot trigger scribe again.
@@ -117,8 +122,10 @@ runs an incremental worker outside the conversation:
 - **Crash safety** — a `.scribe/worker.lock` PID lock allows one worker per
   project and recovers a stale lock from a dead PID. The cursor advances only
   after a clean run: a missing `claude` CLI, timeout, runner error or
-  unparseable JSON exits 0 and leaves the cursor untouched so the next trigger
-  retries.
+  unparseable JSON exits 0 and leaves the cursor in place so the next trigger
+  retries. Three unparseable answers for one slice skip it, so it is not paid
+  for forever. A lock not refreshed for an hour is stale even when its PID is
+  alive (PID reuse after a reboot).
 
 ## Scope: why scribe is a local plugin today
 
