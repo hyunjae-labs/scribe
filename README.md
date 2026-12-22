@@ -18,7 +18,7 @@ Coding agents forget what they learned when a session ends, so the same trap cos
 
 Built by Hyunjae Lim ([hyunjae-labs](https://github.com/hyunjae-labs)) in May 2026 and shared on 2026-11-01.
 
-Version **0.8.0** — see [Changes](#changes). How scribe pairs with [lore](https://github.com/hyunjae-labs/lore), and how `supersedes` and `source:` work: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+Version **0.8.1** — see [Changes](#changes). How scribe pairs with [lore](https://github.com/hyunjae-labs/lore), and how `supersedes` and `source:` work: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ---
 
@@ -137,7 +137,7 @@ Add to project `.gitignore`:
 
 `SCRIBE_WORKER_MODEL` (default `haiku`) — model passed to `claude -p --model` by the background extraction worker.
 
-`SCRIBE_AUTO_NOTES` (default `1`) — `0` stops the background worker at the candidates: Claude then asks and records in the conversation, as before 0.8.0.
+`SCRIBE_AUTO_NOTES` (default `1`, automatic) — notes are written in the background without asking. The worker's `haiku` and `sonnet` calls count towards your own Claude usage. `0` stops the background worker at the candidates: Claude then asks and records in the conversation, as before 0.8.0.
 
 `SCRIBE_CURATOR_MODEL` (default `sonnet`) — model that decides which candidates become notes.
 
@@ -209,6 +209,8 @@ exit 1 when they find a problem.
 ---
 
 ## Changes
+
+**0.8.1** — Automatic notes stay the default; the README now says that the background calls count towards your Claude usage. No code changes.
 
 **0.8.0** — Notes are written in the background.
 - The worker now also decides on its candidates and writes the notes. The conversation is no longer interrupted by a reflect prompt or a pending line; the Stop hook starts the worker every 10 turns instead. See `.scribe/auto_notes.jsonl` for what it did.

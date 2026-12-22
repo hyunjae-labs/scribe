@@ -9,7 +9,7 @@
     {
       "name": "scribe",
       "description": "Keeps notes for Claude Code in the background: lessons from your sessions go to project or shared notes without interrupting the conversation; a project map and note titles at session start",
-      "version": "0.8.0",
+      "version": "0.8.1",
       "source": "./",
       "author": {
         "name": "Hyunjae Lim"
