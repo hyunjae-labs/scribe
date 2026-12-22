@@ -1,0 +1,21 @@
+{
+  "name": "scribe",
+  "description": "Keeps notes for Claude Code in the background: lessons from your sessions go to project or shared notes without interrupting the conversation; a project map and note titles at session start",
+  "version": "0.8.1",
+  "author": {
+    "name": "Hyunjae Lim",
+    "url": "https://github.com/hyunjae-labs"
+  },
+  "homepage": "https://github.com/hyunjae-labs/scribe",
+  "repository": "https://github.com/hyunjae-labs/scribe",
+  "license": "MIT",
+  "keywords": [
+    "reflection",
+    "knowledge",
+    "memory",
+    "self-improving",
+    "team-knowledge",
+    "agentic-loop",
+    "hooks"
+  ]
+}

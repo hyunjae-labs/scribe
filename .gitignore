@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+.DS_Store
+.scribe/
+!.scribe/knowledge/
+!.scribe/knowledge/**
+!evals/fixture/project/.scribe/
+!evals/fixture/project/.scribe/**
