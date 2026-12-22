@@ -20,7 +20,8 @@ import _scribe_core as core  # noqa: E402
 
 
 def run(hook, project, shared, stdin="{}", budget=None, env_extra=None, raw=False):
-    env = dict(os.environ, CLAUDE_PROJECT_DIR=str(project), SCRIBE_SHARED_DIR=str(shared))
+    env = dict(os.environ, CLAUDE_PROJECT_DIR=str(project), SCRIBE_SHARED_DIR=str(shared),
+               SCRIBE_AUTO_NOTES="0")  # the in-session prompt; test_worker.py covers the default
     if budget is not None:
         env["SCRIBE_CATALOG_BUDGET"] = str(budget)
     env.update(env_extra or {})

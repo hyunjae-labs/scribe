@@ -1,6 +1,6 @@
 ---
 name: scribe-review
-description: Review the current session and route each new finding to one place: Claude Code Memory (personal corrections/preferences), project knowledge (the record folders the project's CLAUDE.md names, default .scribe/knowledge/), shared notes read in every project (~/.claude/scribe/shared/), a one-line pointer in CLAUDE.md, a repo test, or a fix to a skill file. Also turns the candidate notes waiting in .scribe/pending/ into notes or drops them. Keeps the project map in step. Triggered by the [SCRIBE] reflection prompt the Stop hook injects every 10 turns and after a compaction, or invoked manually when something worth recording surfaces mid-conversation, or when session start says candidate notes are pending.
+description: Review the current session and route each new finding to one place: Claude Code Memory (personal corrections/preferences), project knowledge (the record folders the project's CLAUDE.md names, default .scribe/knowledge/), shared notes read in every project (~/.claude/scribe/shared/), a one-line pointer in CLAUDE.md, a repo test, or a fix to a skill file. Also turns the candidate notes waiting in .scribe/pending/ into notes or drops them. Keeps the project map in step. A background worker already records ordinary lessons, so use this only when the user asks to record or review something, or when a [SCRIBE] prompt or the session-start list asks for it (SCRIBE_AUTO_NOTES=0).
 allowed-tools:
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/scribe.py" *)
 ---
@@ -8,7 +8,7 @@ allowed-tools:
 # /scribe-review
 
 ## Step 0: Note today's date
-Today's date is already in the [SCRIBE] prompt that triggered this review.
+Today's date is already in the [SCRIBE] prompt that triggered this review, or in your context.
 Use it for `updated:` fields and staleness judgment. Do NOT run `date` — it's already provided.
 
 ---

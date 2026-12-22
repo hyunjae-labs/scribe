@@ -18,7 +18,7 @@ Coding agents forget what they learned when a session ends, so the same trap cos
 
 Built by Hyunjae Lim ([hyunjae-labs](https://github.com/hyunjae-labs)) in May 2026 and shared on 2026-11-01.
 
-Version **0.7.0** — see [Changes](#changes). How scribe pairs with [lore](https://github.com/hyunjae-labs/lore), and how `supersedes` and `source:` work: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+Version **0.8.0** — see [Changes](#changes). How scribe pairs with [lore](https://github.com/hyunjae-labs/lore), and how `supersedes` and `source:` work: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ---
 
@@ -33,9 +33,10 @@ Five hooks and three skills, in three layers.
 
 **Write it down**
 
-3. **Stop hook** — Counts this session's turns. Every 10th turn, and at the first turn end after the conversation was compacted, injects a `[SCRIBE] Reflect...` prompt asking Claude whether anything from the last turns should be recorded, and where. Each session keeps its own count, so sessions open in the same project neither reset nor share it, and a long session that compacts before ten turns is still reviewed. If nothing fits → Claude responds `"Nothing to record."` and moves on. (Kept as the in-session fallback.)
-4. **Background extraction worker** — `PreCompact` and `SessionEnd` hooks spawn `scripts/extract_worker.py` detached and return immediately; the detached worker never blocks or breaks a session. It reads only the transcript lines after this session's cursor (`.scribe/cursors/<session>.json`), slice by slice until the end (at most 20 model calls per worker; the rest waits for the next trigger), asks a headless Claude (`claude -p --model $SCRIBE_WORKER_MODEL`, default `haiku`, with no tools, no MCP servers and none of your settings, and `SCRIBE_WORKER=1` in the child env so scribe's own hooks exit at once) for a strict JSON list of candidate notes, and gates them with plain code, no LLM: a non-empty `evidence_quote` must be a literal substring of the extracted transcript slice (whitespace-normalised), and `source:` is checked with the same rules as `scribe.py verify` (file/line, `http(s)` syntax, `lore://` URI). Accepted candidates go to `.scribe/pending/<session>-<timestamp>.json` atomically; active notes are never touched. A `.scribe/worker.lock` PID lock keeps one worker per project (a stale lock from a dead PID is recovered), and the cursor advances only after a clean run: a missing `claude` CLI, a runner error/timeout or unparseable JSON leaves it in place so the next trigger retries (a slice that gets unparseable JSON three times is skipped). At `SessionStart`, one detached worker goes through every session whose cursor is still behind its transcript (crash recovery), and unreviewed pending candidates add one line to the session notice. `python3 scripts/scribe.py --project <dir> pending` lists them (`--review` prints them in full with the closest existing notes; `--drop <file> [--items 1,3]` or `--clear` removes them).
-5. **`/scribe-review` skill** — Run by the reflect prompt (or invoked manually). Follows the project's own record rules (CLAUDE.md / AGENTS.md) when it has them, searches before writing so an existing note is updated instead of duplicated, checks status statements before bumping `updated:`, keeps the project map in step, goes through the pending candidates (merge into a note, write a new one, or drop), and asks before writing unless the user or the project says records need no approval.
+3. **Stop hook** — Counts this session's turns. Every 10th turn, and at the first turn end after the conversation was compacted, starts the background worker on what is new. Claude is not interrupted and nothing is printed. Each session keeps its own count. (With `SCRIBE_AUTO_NOTES=0` it injects a `[SCRIBE] Reflect...` prompt instead, and Claude records in the conversation.)
+4. **Background worker, step 1: extract** — The Stop hook above and the `PreCompact` and `SessionEnd` hooks spawn `scripts/extract_worker.py` detached and return immediately; the detached worker never blocks or breaks a session. It reads only the transcript lines after this session's cursor (`.scribe/cursors/<session>.json`), slice by slice until the end (at most 20 model calls per worker; the rest waits for the next trigger), asks a headless Claude (`claude -p --model $SCRIBE_WORKER_MODEL`, default `haiku`, with no tools, no MCP servers and none of your settings, and `SCRIBE_WORKER=1` in the child env so scribe's own hooks exit at once) for a strict JSON list of candidate notes, and gates them with plain code, no LLM: a non-empty `evidence_quote` must be a literal substring of the extracted transcript slice (whitespace-normalised), and `source:` is checked with the same rules as `scribe.py verify` (file/line, `http(s)` syntax, `lore://` URI). Accepted candidates go to `.scribe/pending/<session>-<timestamp>.json` atomically; active notes are never touched. A `.scribe/worker.lock` PID lock keeps one worker per project (a stale lock from a dead PID is recovered), and the cursor advances only after a clean run: a missing `claude` CLI, a runner error/timeout or unparseable JSON leaves it in place so the next trigger retries (a slice that gets unparseable JSON three times is skipped). At `SessionStart`, one detached worker goes through every session whose cursor is still behind its transcript (crash recovery), `python3 scripts/scribe.py --project <dir> pending` lists them (`--review` prints them in full with the closest existing notes; `--drop <file> [--items 1,3]` or `--clear` removes them).
+   **Step 2: write** — The same worker then shows the candidates, each with the closest existing notes in full, to a stronger model (`SCRIBE_CURATOR_MODEL`, default `sonnet`, again without tools), which answers drop, merge or new. Plain code checks the answer and does the writing: a new note never overwrites a file, a merge only appends one dated paragraph to a note the model was shown, and a candidate without a verified quote or text that looks like a credential is not written. The text is not checked against your code, so new notes carry `verified: false` and their session as `source:`. Every decision, drops included, is logged with its candidate in `.scribe/auto_notes.jsonl`. A candidate left undecided three times stays in `.scribe/pending/`.
+5. **`/scribe-review` skill** — Invoked manually, or by the reflect prompt when `SCRIBE_AUTO_NOTES=0`. Follows the project's own record rules (CLAUDE.md / AGENTS.md) when it has them, searches before writing so an existing note is updated instead of duplicated, checks status statements before bumping `updated:`, keeps the project map in step, goes through the pending candidates (merge into a note, write a new one, or drop), and asks before writing unless the user or the project says records need no approval.
 
 **Measure and tidy**
 
@@ -105,7 +106,8 @@ When scribe runs in any project, it creates:
     ├── hook.log         ← hook execution log
     ├── turns/*.json     ← Stop hook turn count, one file per session (removed after 14 days)
     ├── cursors/*.json   ← extraction worker cursor per session (transcript path + byte offset)
-    ├── pending/*.json   ← verified candidate notes waiting for review (never active notes)
+    ├── pending/*.json   ← candidate notes not yet decided on
+    ├── auto_notes.jsonl ← what the background worker wrote, merged or dropped, and why
     └── worker.lock      ← PID lock so one extraction worker runs per project
 ```
 
@@ -135,6 +137,10 @@ Add to project `.gitignore`:
 
 `SCRIBE_WORKER_MODEL` (default `haiku`) — model passed to `claude -p --model` by the background extraction worker.
 
+`SCRIBE_AUTO_NOTES` (default `1`) — `0` stops the background worker at the candidates: Claude then asks and records in the conversation, as before 0.8.0.
+
+`SCRIBE_CURATOR_MODEL` (default `sonnet`) — model that decides which candidates become notes.
+
 `SCRIBE_WORKER_TIMEOUT` (default `120`) — seconds before one `claude -p` call is abandoned; the cursor stays in place so the next trigger retries.
 
 ---
@@ -151,11 +157,12 @@ scribe/
 │   ├── _scribe_paths.py    ← shared path resolver
 │   ├── _scribe_turns.py    ← per-session turn count
 │   ├── _scribe_worker.py   ← incremental worker: cursor, transcript extraction, verification, PID lock
+│   ├── _scribe_curator.py  ← second worker step: candidates into notes
 │   ├── _scribe_launch.py   ← shared detached launcher for PreCompact / SessionEnd
 │   ├── session_start.py    ← updates the turn count, shows the map, lists note titles, crash-recovery sweep
 │   ├── pre_tool_use.py     ← logs a Read of a note as a use (runs on Read only)
 │   ├── pre_compact.py      ← spawns the extraction worker detached (PreCompact)
-│   ├── stop.py             ← counts turns, injects reflect prompt every 10 and after a compaction (fallback)
+│   ├── stop.py             ← counts turns, starts the worker every 10 and after a compaction
 │   ├── session_end.py      ← spawns the extraction worker detached (SessionEnd)
 │   ├── run-hook.cmd        ← cross-platform wrapper (Windows + Unix)
 │   └── hooks.json          ← Claude Code hook registration
@@ -202,6 +209,11 @@ exit 1 when they find a problem.
 ---
 
 ## Changes
+
+**0.8.0** — Notes are written in the background.
+- The worker now also decides on its candidates and writes the notes. The conversation is no longer interrupted by a reflect prompt or a pending line; the Stop hook starts the worker every 10 turns instead. See `.scribe/auto_notes.jsonl` for what it did.
+- `SCRIBE_AUTO_NOTES=0` brings back the in-session prompt and the approval before writing.
+- No longer automatic: adding repo tests, fixing skill files and CLAUDE.md pointers. Run `/scribe-review` for those.
 
 **0.7.0** — `/scribe-review` works through the pending candidates.
 - Each candidate from `.scribe/pending/` is merged into an existing note, rewritten as a new one, or dropped, then taken off the list. `scribe.py pending --review [--limit N]` prints them in full with the closest existing notes; `--drop FILE --items 1,3` removes single candidates.

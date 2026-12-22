@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parent.parent
 HOOKS = ROOT / "hooks"
 SCRIPTS = ROOT / "scripts"
 sys.path.insert(0, str(HOOKS))
+import _scribe_curator as curator  # noqa: E402
 import _scribe_worker as worker  # noqa: E402
 
 
@@ -52,7 +53,8 @@ def make_shim_bin(base):
 
 
 def run_hook(hook, project, shared, stdin="{}", env_extra=None, shim=None):
-    env = dict(os.environ, CLAUDE_PROJECT_DIR=str(project), SCRIBE_SHARED_DIR=str(shared))
+    env = dict(os.environ, CLAUDE_PROJECT_DIR=str(project), SCRIBE_SHARED_DIR=str(shared),
+               SCRIBE_AUTO_NOTES="0")
     env.pop("SCRIBE_WORKER", None)
     if shim is not None:
         env["PATH"] = str(shim)
@@ -716,7 +718,7 @@ class ExtractWorkerEntrypoint(WorkerBase):
         claude.chmod(0o755)
         fake_log = self.base / "fake-claude.json"
         env = dict(os.environ, PATH=str(bindir),
-                   FAKE_CLAUDE_LOG=str(fake_log),
+                   FAKE_CLAUDE_LOG=str(fake_log), SCRIBE_AUTO_NOTES="0",
                    LORE_DB=str(self.base / "absent-lore.db"))
         env.pop("SCRIBE_WORKER", None)
         env.pop("SCRIBE_WORKER_MODEL", None)
@@ -893,6 +895,141 @@ class PendingReview(PendingCli):
         reason = tenth_turn("without")
         self.assertNotIn("candidate(s)", reason)
         self.assertTrue(reason.endswith('If nothing → respond "Nothing to record." only.'))
+
+
+class Curator(WorkerBase):
+    """Pending candidates become notes in the background (mock model)."""
+
+    def setUp(self):
+        super().setUp()
+        self.shared.mkdir()
+        self.note = self.shared / "systemd-symlink-restart.md"
+        self.original = "---\nname: systemd-symlink-restart\ndescription: systemd symlink deploy restart\n---\nOld.\n"
+        self.note.write_text(self.original, encoding="utf-8")
+        env = mock.patch.dict(os.environ, {"SCRIBE_SHARED_DIR": str(self.shared), "SCRIBE_AUTO_NOTES": "1"})
+        env.start()
+        self.addCleanup(env.stop)
+        self.pdir = self.scribe / "pending"
+
+    def pend(self, *cands):
+        self.pdir.mkdir(parents=True, exist_ok=True)
+        base = {"type": "pitfall", "description": "systemd symlink deploy", "body": "b",
+                "evidence_quote": "q", "evidence_verified": True}
+        (self.pdir / "a.json").write_text(json.dumps(
+            {"session_id": "sess-a", "candidates": [dict(base, **c) for c in cands]}), encoding="utf-8")
+
+    def left(self):
+        path = self.pdir / "a.json"
+        return json.loads(path.read_text(encoding="utf-8"))["candidates"] if path.exists() else []
+
+    def curate(self, decisions):
+        answer = decisions if isinstance(decisions, str) else json.dumps(decisions)
+        self.prompts = []
+        return curator.curate(str(self.project), runner=lambda p, m: self.prompts.append((p, m)) or answer)
+
+    NEW = {"action": "new", "scope": "project", "name": "Deploy Gate!", "type": "decision",
+           "description": "before a deploy", "body": "Run make release."}
+
+    def test_new_merge_and_drop(self):
+        self.pend({"name": "one"}, {"name": "two"}, {"name": "three"}, {"name": "four"})
+        counts = self.curate([dict(self.NEW, items=[1, 4]),
+                              {"items": [2], "action": "merge", "note": "shared/systemd-symlink-restart",
+                               "body": "reload is\nnot enough"},
+                              {"items": [3], "action": "drop", "reason": "trivia"}])
+        self.assertEqual(counts, {"new": 2, "merge": 1, "drop": 1})
+        self.assertEqual(self.prompts[0][1], "sonnet")
+        self.assertIn("Old.", self.prompts[0][0])  # the close note is shown in full
+        text = (self.scribe / "knowledge" / "deploy-gate.md").read_text(encoding="utf-8")
+        for part in ("name: deploy-gate\n", "source: session sess-a\n", "verified: false\n", "Run make release."):
+            self.assertIn(part, text)
+        merged = self.note.read_text(encoding="utf-8")
+        self.assertTrue(merged.startswith(self.original))  # nothing it said is changed
+        self.assertIn("(session sess-a, not verified):** reload is not enough", merged)
+        self.assertEqual(self.left(), [])
+        log = [json.loads(x) for x in (self.scribe / "auto_notes.jsonl").read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([r["action"] for r in log], ["new", "merge", "drop"])
+        self.assertEqual(log[2]["candidates"][0]["name"], "three")  # a dropped one can be found again
+        lint = subprocess.run([sys.executable, str(SCRIPTS / "scribe.py"), "--project", str(self.project), "lint"],
+                              capture_output=True, text=True)
+        self.assertEqual(lint.returncode, 0, lint.stdout)
+
+    def test_refused_decisions_write_nothing_and_stop_after_three_tries(self):
+        (self.scribe / "knowledge").mkdir(parents=True)
+        (self.scribe / "knowledge" / "taken.md").write_text("mine", encoding="utf-8")
+        bad = [
+            dict(self.NEW, items=[1], name="taken"),
+            dict(self.NEW, items=[1], scope="/etc"),
+            dict(self.NEW, items=[1], name="../.."),
+            dict(self.NEW, items=[1], body="password: hunter2hunter2"),
+            dict(self.NEW, items=[1], body="use ghp_" + "a" * 36),
+            dict(self.NEW, items=[9]),
+            dict(self.NEW, items=[True]),
+            {"items": [1], "action": "merge", "note": "shared/../../x", "body": "x"},
+            {"items": [1], "action": "delete"},
+            "not an object",
+        ]
+        for decision in bad:
+            self.pend({"name": "one"})
+            self.assertEqual(sum(self.curate([decision]).values()), 0, decision)
+            self.assertEqual(self.left()[0]["tries"], 1, decision)
+        self.assertEqual(self.note.read_text(encoding="utf-8"), self.original)
+        self.assertEqual(sorted(p.name for p in (self.scribe / "knowledge").iterdir()), ["taken.md"])
+        self.assertEqual((self.scribe / "knowledge" / "taken.md").read_text(encoding="utf-8"), "mine")
+
+        self.curate("no json")
+        self.curate("no json")
+        self.curate([])
+        self.assertEqual(self.prompts, [])  # not paid for a fourth time
+        self.assertEqual(self.left()[0]["tries"], 3)  # still there for /scribe-review
+
+    def test_no_verified_evidence_is_never_written(self):
+        self.pend({"name": "one", "evidence_verified": False})
+        self.assertEqual(self.curate([dict(self.NEW, items=[1])]), {"new": 0, "merge": 0, "drop": 1})
+        self.assertFalse((self.scribe / "knowledge").exists())
+
+    def test_runner_failure_keeps_candidates_untouched(self):
+        self.pend({"name": "one"})
+
+        def failing(prompt, model):
+            raise worker.RunnerError("usage limit")
+
+        curator.curate(str(self.project), runner=failing)
+        self.assertNotIn("tries", self.left()[0])
+
+    def test_worker_goes_from_transcript_to_note(self):
+        write_transcript(self.transcript, [user_event("Always run make release first.")])
+        cand = {"type": "pitfall", "name": "gate", "description": "d", "body": "b",
+                "evidence_quote": "Always run make release first."}
+
+        def go(**env):
+            with mock.patch.dict(os.environ, env):
+                worker.run_worker(str(self.project), "s1", str(self.transcript), lock_wait=0,
+                                  runner=lambda p, m: json.dumps([cand]),
+                                  curator=lambda p, m: json.dumps([dict(self.NEW, items=[1])]))
+
+        go(SCRIBE_AUTO_NOTES="0")
+        self.assertFalse((self.scribe / "knowledge").exists())
+        self.assertEqual(len(list(self.pdir.iterdir())), 1)
+        go()  # nothing new in the transcript, but the candidate still waits
+        self.assertTrue((self.scribe / "knowledge" / "deploy-gate.md").exists())
+        self.assertEqual(list(self.pdir.iterdir()), [])
+        self.assertFalse((self.scribe / "worker.lock").exists())
+
+    def test_conversation_stays_quiet_and_the_tenth_turn_starts_the_worker(self):
+        write_transcript(self.transcript, [user_event("a turn")])
+        self.pend({"name": "one", "tries": 3})
+        shim = make_shim_bin(self.base)
+        env = {"SCRIBE_AUTO_NOTES": "1", "LORE_DB": str(self.base / "absent.db")}
+        stdin = json.dumps({"session_id": "quiet", "transcript_path": str(self.transcript)})
+        proc = run_hook("session-start", self.project, self.shared, stdin=stdin, shim=shim, env_extra=env)
+        self.assertNotIn("pending", proc.stdout)
+        for turn in range(10):
+            self.assertFalse((self.scribe / "cursors").exists(), turn)
+            proc = run_hook("stop", self.project, self.shared, stdin=stdin, shim=shim, env_extra=env)
+            self.assertEqual((proc.returncode, proc.stdout), (0, ""))
+        needle = "worker: session=quiet claude CLI not found"
+        self.assertIn(needle, wait_for_log(self.scribe / "hook.log", needle))
+        self.assertTrue(wait_lock_gone(self.scribe / "worker.lock"))
 
 
 class HookLaunchers(WorkerBase):

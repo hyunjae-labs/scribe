@@ -1,5 +1,6 @@
 """Stop hook — every 10th turn of this session, and at the first Stop after a
-compaction, inject the SCRIBE review prompt, v0.5.1.
+compaction, start the background worker on what is new, without a word in the
+conversation. With SCRIBE_AUTO_NOTES=0, inject the SCRIBE review prompt instead.
 
 stdin JSON: hook_event_name, session_id, stop_hook_active
 The count is kept per session in .scribe/turns/ (see _scribe_turns).
@@ -10,9 +11,10 @@ import os
 import sys
 
 from datetime import date
+import _scribe_curator as curator
 import _scribe_turns as turns
 import _scribe_worker as worker
-from _scribe_paths import ROOT, LOG_FILE, TURNS_DIR, KNOWLEDGE_DIR, SHARED_DIR, ensure_dirs
+from _scribe_paths import PROJECT_ROOT, ROOT, LOG_FILE, TURNS_DIR, KNOWLEDGE_DIR, SHARED_DIR, ensure_dirs
 
 try:
     sys.stdout.reconfigure(encoding="utf-8")  # Windows pipes default to the local code page
@@ -120,8 +122,11 @@ def main() -> None:
         sys.exit(0)
 
     if due:
-        logging.info("stop hook: session=%s turn=%d → inject%s", label, state["count"],
+        logging.info("stop hook: session=%s turn=%d → review%s", label, state["count"],
                      " (after compact)" if after_compact else "")
+        if curator.enabled():  # the background worker records; the conversation goes on
+            worker.spawn_worker(PROJECT_ROOT, sid, data.get("transcript_path"))
+            sys.exit(0)
         _, waiting = worker.count_pending(str(ROOT / "pending"))
         print(json.dumps({"decision": "block", "reason": _build_prompt(after_compact, waiting)},
                          ensure_ascii=False))
