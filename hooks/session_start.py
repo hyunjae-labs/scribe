@@ -30,6 +30,7 @@ import sys
 from pathlib import Path
 
 import _scribe_core as core
+import _scribe_curator as curator
 import _scribe_turns as turns
 import _scribe_worker as worker
 from _scribe_paths import (CATALOG_BUDGET, DIRS, KNOWLEDGE_DIR, LEGACY_TURN_COUNT_FILE, LOG_FILE,
@@ -156,7 +157,7 @@ def extra_lines(has_notes: dict) -> list:
                      "re-checks status claims, and proposes notes to prune.")
     try:
         _, pending_count = worker.count_pending(os.path.join(DIRS.scribe, "pending"))
-        if pending_count:
+        if pending_count and not curator.enabled():  # else the background worker handles them
             noun = "note" if pending_count == 1 else "notes"
             lines.append(f"({pending_count} pending candidate {noun} — /scribe-review turns them into notes or drops them)")
     except Exception:

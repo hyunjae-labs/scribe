@@ -85,14 +85,14 @@ scribe.
 
 ## Background extraction worker
 
-Alongside the in-session Stop hook (kept unchanged as the fallback), scribe
-runs an incremental worker outside the conversation:
+Notes are kept outside the conversation, by an incremental worker:
 
-- **Triggers** — `PreCompact` and `SessionEnd` hooks spawn
+- **Triggers** — the Stop hook (every 10th turn and after a compaction) and
+  the `PreCompact` and `SessionEnd` hooks spawn
   `scripts/extract_worker.py` detached and exit 0 immediately, so a session is
   never blocked. At `SessionStart`, one detached worker goes through every
   cursor in `.scribe/cursors/` still behind an existing transcript (crash
-  recovery), and unreviewed pending candidates add one line to the session notice.
+  recovery), and decides on candidates that still wait.
 - **Cursor** — `.scribe/cursors/<safe-sid>.json` holds
   `{session_id, transcript_path, offset, updated_at}`. It is
   registered before the first model call, so a run that fails is found again.
@@ -116,14 +116,18 @@ runs an incremental worker outside the conversation:
   free text is skipped). Empty quotes are kept but marked
   `evidence_verified: false`.
 - **Output** — accepted candidates are written atomically to
-  `.scribe/pending/<session-prefix>-<timestamp>.json`; active notes are never
-  edited. `python3 scripts/scribe.py --project <dir> pending` lists them
+  `.scribe/pending/<session-prefix>-<timestamp>.json`; this step never
+  edits a note. `python3 scripts/scribe.py --project <dir> pending` lists them
   (`--drop <file>` / `--clear` removes them).
-- **Review** — `/scribe-review` reads `pending --review` (each candidate in full
-  with the closest existing notes, ranked by shared words, no LLM) and merges,
-  rewrites or drops each one; `pending --drop <file> --items 1,3` takes it off
-  the list. Only this step, with the user's approval, turns a candidate into a
-  note.
+- **Curation** — the same worker then gives the candidates, with the closest
+  notes in full, to `SCRIBE_CURATOR_MODEL` (default `sonnet`), which has no
+  tools and answers drop, merge or new as JSON. `_scribe_curator.py` validates
+  each decision and writes: new files only (never overwriting), merges as one
+  appended dated paragraph to a note that was shown, nothing without a verified
+  quote or with text that looks like a credential. Decisions are logged in
+  `.scribe/auto_notes.jsonl`; three undecided tries leave a candidate in
+  `.scribe/pending/` for `/scribe-review`. `SCRIBE_AUTO_NOTES=0` stops before
+  this step and restores the in-session reflect prompt.
 - **Crash safety** — a `.scribe/worker.lock` PID lock allows one worker per
   project and recovers a stale lock from a dead PID. The cursor advances only
   after a clean run: a missing `claude` CLI, timeout, runner error or
@@ -150,7 +154,7 @@ changes only the trigger and the gate:
 2. **Deterministic evidence check** — done locally in the worker
    (`evidence_quote` literal check + `source:` verify); a service would add
    tests or command proof.
-3. **Confidence gate** — pending candidates wait for review today
+3. **Confidence gate** — the curation step stands in for it today
    (`scribe.py pending`); a service could write above a confidence gate
    automatically and ask a human below it.
 

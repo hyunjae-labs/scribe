@@ -685,6 +685,20 @@ def pending_review(dirs, limit=10):
     return "\n".join(out)
 
 
+def _write_pending_items(path, keep):
+    """Replace the candidates of one pending file; an empty list deletes it."""
+    if not keep:
+        os.remove(path)
+        return
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    data = dict(data, candidates=keep) if isinstance(data, dict) else keep
+    tmp = f"{path}.{os.getpid()}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, path)
+
+
 def pending_drop_items(dirs, name, items):
     """Remove the candidates with these numbers from one pending file; the file
     goes with its last candidate. Returns (message, ok)."""
@@ -700,16 +714,7 @@ def pending_drop_items(dirs, name, items):
     if not wanted or min(wanted) < 1 or max(wanted) > len(cands):
         return f"--items takes numbers from 1 to {len(cands)}, separated by commas; nothing removed.", False
     keep = [c for i, c in enumerate(cands, 1) if i not in wanted]
-    if keep:
-        tmp = f"{path}.{os.getpid()}.tmp"
-        with open(path, encoding="utf-8") as f:
-            data = json.load(f)
-        data = dict(data, candidates=keep) if isinstance(data, dict) else keep
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
-        os.replace(tmp, path)
-    else:
-        os.remove(path)
+    _write_pending_items(path, keep)
     return (f"Removed {len(wanted)} from {name}; {len(keep)} left"
             + (" (numbered again from 1)." if keep else ", file deleted.")), True
 

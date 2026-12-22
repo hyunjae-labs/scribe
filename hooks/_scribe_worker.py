@@ -7,7 +7,8 @@ candidate notes, verifies them deterministically (no LLM: ``evidence_quote``
 must be a literal substring of the extracted transcript slice, whitespace
 normalised, and ``source:`` is checked with the same rules as
 ``scribe.py verify``), and writes accepted candidates to ``.scribe/pending/``.
-Active notes are never touched.
+The second stage, _scribe_curator, turns those into notes; this
+module never touches a note itself.
 
 A PID lock (``.scribe/worker.lock``) keeps one worker per project; a stale lock
 from a dead PID is recovered. One worker drains its session slice by slice, then
@@ -498,7 +499,7 @@ def resolve_model(model=None):
     return (model or os.environ.get("SCRIBE_WORKER_MODEL") or DEFAULT_MODEL).strip() or DEFAULT_MODEL
 
 
-def default_runner(prompt, model):
+def default_runner(prompt, model, min_timeout=0):
     """Invoke ``claude -p --model <model>`` headless. The transcript slice is
     untrusted text, so the child gets no tools, no MCP servers and none of the
     user's or project's settings (permission mode, hooks, plugins). Child env
@@ -511,6 +512,7 @@ def default_runner(prompt, model):
         timeout = int(os.environ.get("SCRIBE_WORKER_TIMEOUT", str(DEFAULT_TIMEOUT)))
     except ValueError:
         timeout = DEFAULT_TIMEOUT
+    timeout = max(timeout, min_timeout)
     env = dict(os.environ, SCRIBE_WORKER="1")
     cmd = ["claude", "-p", "--model", model, "--output-format", "json",
            "--no-session-persistence", "--tools", "", "--strict-mcp-config",
@@ -661,9 +663,10 @@ def _process_slice(project, sid, tpath, runner, model):
             "pending_file": saved, "offset": read["new_offset"], "model": chosen_model}
 
 
-def run_worker(project, session_id="", transcript_path="", runner=None, model=None,
+def run_worker(project, session_id="", transcript_path="", runner=None, model=None, curator=None,
                max_chunks=MAX_CHUNKS_PER_RUN, lock_wait=3.0):
-    """Drain one session, then every other session whose cursor is behind.
+    """Drain one session, then every other session whose cursor is behind, then
+    turn the pending candidates into notes (unless SCRIBE_AUTO_NOTES is off).
 
     The session is registered (cursor at 0) before the lock is taken: if this
     worker finds the lock held, dies or fails, the running worker or the next
@@ -706,7 +709,7 @@ def run_worker(project, session_id="", transcript_path="", runner=None, model=No
             res = _process_slice(project, current, path, runner, model)
             status = res["status"]
             if status in ("claude_not_found", "runner_timeout", "runner_error"):
-                break
+                return {"status": "done", "chunks": chunks, "accepted": accepted}
             if status in ("ok", "parse_error", "parse_skipped"):
                 chunks += 1
             accepted += res.get("accepted", 0)
@@ -715,6 +718,9 @@ def run_worker(project, session_id="", transcript_path="", runner=None, model=No
         else:
             log_event(project, "worker: stopped after %d model call(s); the rest waits for the "
                                "next trigger" % chunks)
+        import _scribe_curator
+        if _scribe_curator.enabled():
+            _scribe_curator.curate(project, runner=curator or runner)
         return {"status": "done", "chunks": chunks, "accepted": accepted}
     finally:
         release_lock(lock_path)
@@ -783,10 +789,15 @@ def unfinished_sessions(project):
 
 def spawn_unfinished(project):
     """SessionStart crash-recovery sweep: spawn one detached worker when any
-    cursor is still behind an existing transcript; it goes through them in turn.
+    cursor is still behind an existing transcript, or candidates still wait to
+    become notes; it goes through them in turn.
     Respects a live PID lock. Returns the number of workers spawned (0 or 1)."""
     if os.environ.get("SCRIBE_WORKER") == "1":
         return 0
-    if lock_is_held(lock_file(project)) or not unfinished_sessions(project):
+    if lock_is_held(lock_file(project)):
         return 0
+    if not unfinished_sessions(project):
+        import _scribe_curator
+        if not (_scribe_curator.enabled() and _scribe_curator.queue(project)):
+            return 0
     return 0 if spawn_worker(project) is None else 1
