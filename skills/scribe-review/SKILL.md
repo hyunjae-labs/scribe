@@ -102,3 +102,7 @@ Replace `{{today}}` with the date from the [SCRIBE] prompt.
 
 Default locations: `.scribe/knowledge/<slug>.md` at the project root; shared notes in
 `~/.claude/scribe/shared/<slug>.md`.
+
+Optional provenance fields (`source`, `verified`, `confidence`, `supersedes`) can be
+added to front matter when known; notes without them stay valid. Check them with
+`python3 scripts/scribe.py --project "${CLAUDE_PROJECT_DIR}" lint`.

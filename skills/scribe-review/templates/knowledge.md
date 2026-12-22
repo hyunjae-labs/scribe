@@ -4,6 +4,11 @@ description: {{one-line summary — used to judge relevance later}}
 type: {{pitfall | technique | decision}}
 domain: {{deploy | database | plugin | claude-code-plugin | ...}}
 updated: {{today}}
+# Optional provenance / trust fields — include only when known; omit them otherwise.
+# source: {{where this came from (PR, commit, ticket, conversation date)}}
+# verified: {{true | false | yes | no | YYYY-MM-DD}}
+# confidence: {{high | medium | low}}
+# supersedes: {{slug of the note this replaces}}
 ---
 
 {{Core fact or rule — one sentence, the thing you must remember}}

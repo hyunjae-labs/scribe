@@ -52,10 +52,10 @@ are passed to the command as separate arguments, exactly as the skill does.
 | `edge` | Typo, synonym or transliteration cases where the substring matcher is expected to miss or rank the wrong note first. Reported separately as the **honest baseline limit**, not as a regression. |
 | `negative` | Topics no note covers. The correct output is `No note matches ...`; any note returned is a false positive. |
 
-## Measured baseline
+## Measured baseline (before hardening)
 
 Measured against the fixture as committed (9 project notes + 4 shared notes +
-`MAP.md`; 20 queries, `--top 3`):
+`MAP.md`; 20 queries, `--top 3`), before the schema-and-search changes.
 
 | category | queries | R@1 | R@3 | MRR |
 |----------|--------:|-----:|-----:|-----:|
@@ -87,3 +87,50 @@ Measured against the fixture as committed (9 project notes + 4 shared notes +
   it; reading only rank 1 would not.
 - **This is a 13-note synthetic fixture.** It is a fixed-input regression
   baseline for ranking changes, not a measurement of a real knowledge base.
+
+## Hardening results — Before vs After
+
+Measured against the same committed fixture (13 notes + `MAP.md`, 20 queries,
+`--top 3`), before and after the search-hardening change (conservative fuzzy
+fallback in `search()`). Nothing in `evals/fixture/` or
+`evals/search_queries.json` changed between the runs.
+
+| category | queries | Before R@1 | After R@1 | Before R@3 | After R@3 | Before MRR | After MRR |
+|----------|--------:|-----------:|----------:|-----------:|----------:|-----------:|----------:|
+| exact | 6 | 100.0% | 100.0% | 100.0% | 100.0% | 1.000 | 1.000 |
+| map | 3 | 100.0% | 100.0% | 100.0% | 100.0% | 1.000 | 1.000 |
+| variation | 4 | 100.0% | 100.0% | 100.0% | 100.0% | 1.000 | 1.000 |
+| edge | 4 | 0.0% | 0.0% | 25.0% | 25.0% | 0.125 | 0.125 |
+| **core (no edge)** | **13** | **100.0%** | **100.0%** | **100.0%** | **100.0%** | **1.000** | **1.000** |
+| **all positive** | **17** | **76.5%** | **76.5%** | **82.4%** | **82.4%** | **0.794** | **0.794** |
+
+- Negative false positives: **0/3 (0.0%)** before and after.
+- Per-query verdicts are identical before and after (no regression and no metric
+  change on this fixture).
+
+### Why the fixture numbers do not move
+
+The fuzzy fallback only runs for a query term that has **no exact/substring
+match anywhere**, and accepts a word only when `difflib.SequenceMatcher`
+ratio ≥ 0.8, with Latin terms/words of 6+ letters (2+ in other scripts).
+That fixes misspellings of words that actually appear in a note, which is
+covered by unit tests in `tests/test_hooks.py` (for example `idempotancy` →
+`idempotency` and `dedlock` → `deadlock`, with the match labelled
+`fuzzy ≈ <word>`), and keeps negative queries at 0 false positives.
+
+The benchmark's four `edge` queries are not typo-of-a-present-word cases:
+
+- `edge-01` (`idempotancy`) expects `stripe-webhook-duplicate-events`, whose text
+  never contains "idempotent" or "idempotency" (even the correct spelling
+  misses), so no spelling-similarity fallback can reach it.
+- `edge-02` (`forex price`) is a synonym for "exchange rate" and `edge-03`
+  (`프리즈마`) is a transliteration of "prisma"; synonyms and cross-script
+  transliteration remain unaddressed, as in the baseline.
+- `edge-04` (`webhook signing`) needs "signing" to rank "signature" above
+  "webhook"; at 0.8 similarity "signing"/"signature" is below threshold and
+  short/unrelated matches are rejected.
+
+A first draft with a 4-letter minimum accepted `forex` → `force` (ratio 0.889)
+and returned the unrelated `git-force-with-lease` note; raising the Latin
+minimum to 6 letters removed that false positive and restored the baseline
+output for `edge-02`, while the unit-tested typo cases still pass.

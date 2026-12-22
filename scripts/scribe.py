@@ -3,13 +3,17 @@
   python3 scripts/scribe.py search [--top 3] [--dir DIR]... TERM [TERM...]
   python3 scripts/scribe.py garden [--days 60] [--stale 30] [--status-words RE]
   python3 scripts/scribe.py garden --done
+  python3 scripts/scribe.py lint
 
 The project is --project, else CLAUDE_PROJECT_DIR, else the current directory;
-shared notes are SCRIBE_SHARED_DIR, else ~/.claude/scribe/shared. Both commands
-only read, except `garden --done`, which records the date of the run and drops
-hit lines older than a year.
+shared notes are SCRIBE_SHARED_DIR, else ~/.claude/scribe/shared. Search, garden
+and lint only read, except `garden --done`, which records the date of the run
+and drops hit lines older than a year. `lint` exits 1 when a note has a schema
+problem.
 """
 import argparse
+import datetime
+import difflib
 import json
 import os
 import re
@@ -23,6 +27,18 @@ STATUS = (r"\b(fixed|works?|working|broken|not yet|no longer|still|deprecated|TO
           r"as of|latest|v\d+\.\d+(?:\.\d+)?|\d+\.\d+\.\d+)\b")
 STOP = {"the", "and", "for", "with", "that", "this", "when", "from", "not", "are", "its", "into",
         "only", "then", "than", "you", "your", "one", "all", "but", "use", "via", "out", "has"}
+
+# Conservative fuzzy fallback: only close spelling neighbours count (difflib ratio).
+# Latin words shorter than 6 letters are skipped: short words differ by too few
+# edits for a ratio threshold to separate typos from unrelated words.
+FUZZY_THRESHOLD = 0.8
+FUZZY_MIN_LATIN = 6
+FUZZY_MIN_OTHER = 2
+
+# Optional provenance/trust fields (all optional; notes without them stay valid).
+CONFIDENCE_VALUES = ("high", "medium", "low")
+VERIFIED_VALUES = ("true", "false", "yes", "no")
+DATE_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
 def squash(text):
@@ -109,25 +125,108 @@ def search(dirs, terms, top, extra):
         return "Give at least one search word (two letters or more, or one letter of a non-Latin script)."
     notes = load(dirs, extra)
     hits = map_hits(dirs, notes, terms)
-    ranked = sorted(((score(n, terms, hits), n) for n in notes), key=lambda x: -x[0][0])
-    ranked = [(s, m, n) for (s, m), n in ranked if s > 0]
+    entries = []
+    exactly_matched = set()
+    for n in notes:
+        s, matched = score(n, terms, hits)
+        exactly_matched.update(matched)
+        entries.append({"score": s, "matched": matched, "note": n, "fuzzy": {}})
+
+    # Conservative fuzzy fallback: a term with no exact/substring match anywhere is
+    # retried against note words with a strict similarity threshold. Negative
+    # queries stay unmatched and strong exact matches are never changed.
+    fuzzy_terms = [t for t in terms if t not in exactly_matched]
+    if fuzzy_terms:
+        lexicons = [_note_words(e["note"]) for e in entries]
+        vocab = set()
+        for lex in lexicons:
+            vocab.update(lex)
+        for term in fuzzy_terms:
+            close = _fuzzy_vocab(term, vocab)
+            if not close:
+                continue
+            for entry, lex in zip(entries, lexicons):
+                best_score, best_word = 0, ""
+                for word, ratio in close.items():
+                    weight = lex.get(word, 0)
+                    if weight:
+                        fs = int(round(weight * ratio))
+                        if fs > best_score:
+                            best_score, best_word = fs, word
+                if best_score > 0:
+                    if entry["matched"]:
+                        entry["score"] += 4  # further matched term, same as score()
+                    entry["score"] += best_score
+                    entry["matched"].append(term)
+                    entry["fuzzy"][term] = best_word
+
+    ranked = sorted((e for e in entries if e["score"] > 0), key=lambda e: -e["score"])
     if not ranked:
         return (f"No note matches any of: {', '.join(terms)}. Try more variants (the user's language "
                 "and English, a shorter stem, an abbreviation), then grep the project's record folders.")
     out = [f"Top {min(top, len(ranked))} of {len(ranked)} matching notes "
            f"(searched {len(notes)}; terms: {', '.join(terms)}):"]
-    for i, (s, matched, n) in enumerate(ranked[:top], 1):
-        out.append(f"{i}. {n['name']} — {n['scope']}, updated {n['updated'] or '?'}, score {s}, "
-                   f"matched: {', '.join(matched)}")
+    for i, e in enumerate(ranked[:top], 1):
+        n = e["note"]
+        matched_text = ", ".join(
+            f"{m} (fuzzy ≈ {e['fuzzy'][m]})" if m in e["fuzzy"] else m for m in e["matched"]
+        )
+        out.append(f"{i}. {n['name']} — {n['scope']}, updated {n['updated'] or '?'}, score {e['score']}, "
+                   f"matched: {matched_text}")
         out.append(f"   {n['path']}")
         if n["desc"]:
             out.append(f"   {n['desc'][:300]}")
     rest = ranked[top:top + 7]
     if rest:
-        out.append("Also matching: " + ", ".join(f"{n['name']} ({s})" for s, _, n in rest))
+        out.append("Also matching: " + ", ".join(f"{e['note']['name']} ({e['score']})" for e in rest))
     out.append("Status claims (\"fixed\", \"works\", a version) date from each note's `updated:`; "
                "check them against the code before acting on them.")
     return "\n".join(out)
+
+
+def _fuzzy_tokens(text):
+    """Squashed words for fuzzy matching: Latin 6+ letters, other scripts 2+."""
+    out = []
+    for raw in re.findall(r"[^\W_]+", unicodedata.normalize("NFC", text).lower()):
+        word = squash(raw)
+        if word.isascii():
+            if len(word) >= FUZZY_MIN_LATIN:
+                out.append(word)
+        elif len(word) >= FUZZY_MIN_OTHER:
+            out.append(word)
+    return out
+
+
+def _note_words(note):
+    """{squashed word: strongest field weight} for fuzzy matching a note."""
+    weights = {}
+    for word in _fuzzy_tokens(note["name"] + " " + note["stem"]):
+        weights[word] = max(weights.get(word, 0), 6)
+    for word in _fuzzy_tokens(note["desc"]):
+        weights[word] = max(weights.get(word, 0), 3)
+    for line in note["lines"]:
+        for word in _fuzzy_tokens(line):
+            weights[word] = max(weights.get(word, 0), 1)
+    return weights
+
+
+def _fuzzy_vocab(term, vocab):
+    """{word: ratio} of vocabulary words whose similarity to term reaches the threshold."""
+    t = squash(term)
+    min_len = FUZZY_MIN_LATIN if t.isascii() else FUZZY_MIN_OTHER
+    if len(t) < min_len:
+        return {}
+    hits = {}
+    for word in vocab:
+        if abs(len(t) - len(word)) > max(2, len(t) // 3):
+            continue
+        sm = difflib.SequenceMatcher(None, t, word)
+        if sm.real_quick_ratio() < FUZZY_THRESHOLD or sm.quick_ratio() < FUZZY_THRESHOLD:
+            continue
+        ratio = sm.ratio()
+        if ratio >= FUZZY_THRESHOLD:
+            hits[word] = ratio
+    return hits
 
 
 # ---------------------------------------------------------------- garden
@@ -264,6 +363,118 @@ def garden_done(dirs):
     return f"Recorded the garden run ({core.now_iso()[:10]}); dropped {dropped} hit lines older than a year."
 
 
+def _frontmatter_problems(text):
+    """Malformed front matter that core.parse would silently skip."""
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return []  # notes without front matter stay valid
+    problems, keys, closed = [], set(), False
+    for i, line in enumerate(lines[1:], 2):
+        if line.strip() == "---":
+            closed = True
+            break
+        if not line.strip() or line[:1] in (" ", "\t"):
+            continue  # indented continuation or a legacy triggers block
+        if line.startswith("#"):
+            continue
+        key, sep, _ = line.partition(":")
+        if not sep:
+            problems.append(f"front matter line {i} has no `key: value` colon")
+            continue
+        key = key.strip()
+        if not key:
+            problems.append(f"front matter line {i} has an empty key")
+        elif key in keys:
+            problems.append(f"front matter key `{key}` is duplicated")
+        else:
+            keys.add(key)
+    if not closed:
+        problems.append("front matter has no closing `---`")
+    return problems
+
+
+def _schema_problems(meta, own_names, known_names):
+    problems = []
+    if "confidence" in meta:
+        value = str(meta["confidence"]).strip()
+        if value.lower() not in CONFIDENCE_VALUES:
+            problems.append(f"confidence `{value}` must be high, medium or low")
+    if "verified" in meta:
+        value = str(meta["verified"]).strip()
+        valid = value.lower() in VERIFIED_VALUES
+        if not valid and DATE_PATTERN.match(value):
+            try:
+                datetime.date.fromisoformat(value)
+                valid = True
+            except ValueError:
+                valid = False
+        if not valid:
+            problems.append(f"verified `{value}` must be true, false, yes, no or a YYYY-MM-DD date")
+    if "source" in meta and not str(meta["source"]).strip():
+        problems.append("source is present but empty")
+    if "supersedes" in meta:
+        raw = str(meta["supersedes"]).strip()
+        if raw.startswith("[") and raw.endswith("]"):
+            raw = raw[1:-1]
+        targets = [t.strip().strip("`") for t in raw.split(",") if t.strip()]
+        if not targets:
+            problems.append("supersedes is present but empty")
+        for target in targets:
+            if target in own_names:
+                problems.append(f"supersedes `{target}` points to the note itself")
+            elif target not in known_names:
+                problems.append(f"supersedes target `{target}` is not a known note")
+    return problems
+
+
+def lint(dirs):
+    """Check malformed front matter and the optional provenance fields.
+
+    Every note is valid without `source`, `verified`, `confidence` or
+    `supersedes`; notes that use them are checked for sane values and for
+    `supersedes` targets that exist. Returns (report text, problem count).
+    """
+    records = []
+    paths = [("shared", os.path.join(dirs.shared, n)) for n in core.note_files(dirs.shared)]
+    paths += [("project", os.path.join(dirs.knowledge, n)) for n in core.note_files(dirs.knowledge)]
+    for scope, path in paths:
+        try:
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+        except (OSError, UnicodeDecodeError):
+            continue
+        meta, _ = core.parse(text)
+        records.append({
+            "scope": scope, "stem": os.path.splitext(os.path.basename(path))[0],
+            "meta": meta, "problems": _frontmatter_problems(text),
+        })
+    known = set()
+    for record in records:
+        known.add(record["stem"])
+        name = record["meta"].get("name")
+        if name:
+            known.add(str(name).strip())
+
+    lines = [f"scribe schema lint — {len(records)} notes checked"]
+    count = 0
+    for record in records:
+        own = {record["stem"]}
+        name = record["meta"].get("name")
+        if name:
+            own.add(str(name).strip())
+        problems = list(record["problems"])
+        if not any("no closing" in p for p in record["problems"]):
+            problems += _schema_problems(record["meta"], own, known)
+        for problem in problems:
+            lines.append(f"- {record['scope']}/{record['stem']}: {problem}")
+            count += 1
+    if count:
+        lines.append(f"{count} schema problem(s) found.")
+    else:
+        lines.append("No schema problems.")
+    return "\n".join(lines), count
+
+
 def main(argv=None):
     try:
         sys.stdout.reconfigure(encoding="utf-8")
@@ -282,10 +493,16 @@ def main(argv=None):
     g.add_argument("--status-words", default="",
                    help="regex of more status words, e.g. in the language the notes are written in")
     g.add_argument("--done", action="store_true", help="record the run and trim old hit lines")
+    sub.add_parser("lint", help="check front matter and the optional provenance fields")
     args = ap.parse_args(argv)
     dirs = core.Dirs(project=args.project or None)
     if args.cmd == "search":
         print(search(dirs, args.terms, args.top, [os.path.join(dirs.project, d) for d in args.dir]))
+    elif args.cmd == "lint":
+        report, count = lint(dirs)
+        print(report)
+        if count:
+            sys.exit(1)
     elif args.done:
         print(garden_done(dirs))
     else:
