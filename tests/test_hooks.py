@@ -5,6 +5,7 @@ python3 -m unittest discover -s tests
 """
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -14,6 +15,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 HOOKS = ROOT / "hooks"
+sys.path.insert(0, str(HOOKS))
+import _scribe_core as core  # noqa: E402
 
 
 def run(hook, project, shared, stdin="{}", budget=None, env_extra=None, raw=False):
@@ -86,6 +89,39 @@ class Folders(unittest.TestCase):
 
     def call(self, tool, tool_input, **kw):
         return call(self.project, self.shared, tool, tool_input, **kw)
+
+
+class SupersedeHelper(unittest.TestCase):
+    def note(self, stem, meta=None, name=None):
+        return {"stem": stem, "name": name or stem, "meta": meta or {}}
+
+    def test_targets_parse_single_list_and_brackets(self):
+        self.assertEqual(core.supersedes_targets({"supersedes": "old"}), ["old"])
+        self.assertEqual(core.supersedes_targets({"supersedes": "old, older"}), ["old", "older"])
+        self.assertEqual(core.supersedes_targets({"supersedes": "[old, `older`]"}), ["old", "older"])
+        self.assertEqual(core.supersedes_targets({}), [])
+        self.assertEqual(core.supersedes_targets({"supersedes": " , "}), [])
+
+    def test_chain_hides_targets_and_keeps_the_latest(self):
+        notes = [self.note("v1"), self.note("v2", {"supersedes": "v1"}),
+                 self.note("v3", {"supersedes": "v2"})]
+        self.assertEqual(core.superseded_slugs(notes), {"v1", "v2"})
+
+    def test_cycle_self_reference_and_unknown_target_hide_nothing(self):
+        cycle = [self.note("a", {"supersedes": "b"}), self.note("b", {"supersedes": "a"})]
+        self.assertEqual(core.superseded_slugs(cycle), set())
+        self.assertEqual(core.superseded_slugs([self.note("a", {"supersedes": "a"})]), set())
+        self.assertEqual(core.superseded_slugs([self.note("a", {"supersedes": "missing"})]), set())
+
+    def test_target_may_be_a_note_name(self):
+        notes = [self.note("old-file", name="old-decision"),
+                 self.note("new", {"supersedes": "old-decision"})]
+        self.assertEqual(core.superseded_slugs(notes), {"old-file"})
+
+    def test_ambiguous_slug_hides_nothing(self):
+        notes = [self.note("same"), self.note("same", name="other"),
+                 self.note("new", {"supersedes": "same"})]
+        self.assertEqual(core.superseded_slugs(notes), set())
 
 
 class SessionStartCatalog(Folders):
@@ -177,6 +213,36 @@ class SessionStartCatalog(Folders):
         for word in ("trigger", "enforce", "block", "Quote it", "skipped", "["):
             self.assertNotIn(word, text)
         self.assertFalse((self.project / ".scribe" / "triggers.json").exists())
+
+    def test_superseded_notes_are_hidden_with_a_count(self):
+        note(self.knowledge, "old-rule", "old rule", updated="2026-01-01")
+        note(self.knowledge, "new-rule", "new rule", updated="2026-11-01",
+             extra=["supersedes: old-rule"])
+        note(self.knowledge, "other", "still current", updated="2026-10-01")
+        text = self.context()
+        self.assertIn("- new-rule — new rule", text)
+        self.assertIn("- other — still current", text)
+        self.assertNotIn("old-rule", text)
+        self.assertIn("1 superseded note omitted", text)
+        self.assertIn("--include-superseded", text)
+
+    def test_supersedes_chain_hides_history_and_cycle_hides_nothing(self):
+        note(self.knowledge, "v1", "one", updated="2026-01-01")
+        note(self.knowledge, "v2", "two", updated="2026-02-01", extra=["supersedes: v1"])
+        note(self.knowledge, "v3", "three", updated="2026-03-01", extra=["supersedes: v2"])
+        note(self.shared, "loop-a", "a", extra=["supersedes: loop-b"])
+        note(self.shared, "loop-b", "b", extra=["supersedes: loop-a"])
+        text = self.context()
+        self.assertIn("- v3 — three", text)
+        self.assertNotIn("- v2", text)
+        self.assertNotIn("- v1", text)
+        self.assertIn("- loop-a — a", text)
+        self.assertIn("- loop-b — b", text)
+        self.assertIn("2 superseded notes omitted", text)
+
+    def test_catalog_without_superseded_notes_has_no_count_line(self):
+        note(self.knowledge, "plain", "x")
+        self.assertNotIn("superseded", self.context())
 
 
 class SessionStartMapAndLogs(Folders):
@@ -410,9 +476,10 @@ class ScribeCli(Folders):
                                str(self.project), *args], env=env, capture_output=True, text=True,
                               check=check).stdout
 
-    def cli_result(self, *args):
+    def cli_result(self, *args, env_extra=None):
         env = dict(os.environ, SCRIBE_SHARED_DIR=str(self.shared))
         env.pop("CLAUDE_PROJECT_DIR", None)
+        env.update(env_extra or {})
         return subprocess.run([sys.executable, str(ROOT / "scripts" / "scribe.py"), "--project",
                                str(self.project), *args], env=env, capture_output=True, text=True)
 
@@ -515,6 +582,33 @@ class ScribeCli(Folders):
         self.assertIn("matched: idempotency", exact)
         self.assertNotIn("fuzzy", exact)
 
+    def test_search_hides_superseded_notes_until_asked(self):
+        note(self.knowledge, "deploy-gate", "deploy only through make release",
+             updated="2026-01-01", body="Old gate: quantum pipeline.")
+        note(self.knowledge, "deploy-release-v2", "deploy through make release, now signed",
+             updated="2026-11-01", extra=["supersedes: deploy-gate"])
+        current = self.cli("search", "deploy")
+        self.assertIn("1. deploy-release-v2 — project, updated 2026-11-01, score", current)
+        self.assertNotIn("deploy-gate", current)
+        self.assertIn("searched 1; 1 superseded omitted; terms: deploy", current)
+        history = self.cli("search", "--include-superseded", "deploy")
+        self.assertIn("deploy-gate — project, updated 2026-01-01, superseded, score", history)
+        self.assertNotIn("superseded omitted", history)
+        self.assertIn("1. deploy-gate", history)  # same score, stable path order
+        # a term only the hidden note matches
+        miss = self.cli("search", "quantum")
+        self.assertIn("No note matches any of: quantum", miss)
+        self.assertIn("1 superseded note hidden; --include-superseded shows them.", miss)
+        self.assertIn("1. deploy-gate", self.cli("search", "--include-superseded", "quantum"))
+
+    def test_search_supersedes_cycle_hides_nothing(self):
+        note(self.knowledge, "loop-a", "alpha loop", extra=["supersedes: loop-b"])
+        note(self.knowledge, "loop-b", "beta loop", extra=["supersedes: loop-a"])
+        out = self.cli("search", "loop")
+        self.assertIn("loop-a", out)
+        self.assertIn("loop-b", out)
+        self.assertNotIn("superseded", out)
+
     def test_search_fuzzy_fallback_keeps_negative_queries_empty(self):
         note(self.knowledge, "pg-deadlock", "Sort rows before a bulk upsert to avoid deadlock")
         note(self.shared, "webhook-hmac", "Verify webhook callbacks with HMAC-SHA256")
@@ -566,6 +660,88 @@ class ScribeCli(Folders):
         self.assertIn("front matter key `updated` is duplicated", out)
         self.assertNotIn("valid-date", out.split("schema problem")[0])
         self.assertIn("schema problem(s) found.", out)
+
+    def test_lint_accepts_comma_separated_supersedes(self):
+        note(self.knowledge, "old-a", "a", updated="2026-01-01")
+        note(self.knowledge, "old-b", "b", updated="2026-01-02")
+        note(self.knowledge, "new", "c", updated="2026-11-01",
+             extra=["supersedes: old-a, old-b"])
+        res = self.cli_result("lint")
+        self.assertEqual(res.returncode, 0, res.stdout)
+        self.assertIn("No schema problems.", res.stdout)
+
+    def test_verify_checks_files_lines_and_urls(self):
+        docs = self.project / "docs"
+        docs.mkdir()
+        (docs / "adr.md").write_text("line one\nline two\nline three\n", encoding="utf-8")
+        note(self.knowledge, "good-file", "f", extra=["source: docs/adr.md"])
+        note(self.knowledge, "good-line", "l", extra=["source: docs/adr.md:2"])
+        note(self.knowledge, "good-abs", "a", extra=[f"source: {docs / 'adr.md'}"])
+        note(self.knowledge, "good-url", "u", extra=["source: https://example.com/adr"])
+        note(self.knowledge, "free-text", "t", extra=["source: PR #12"])
+        note(self.knowledge, "no-source", "n")
+        res = self.cli_result("verify", env_extra={"LORE_DB": str(self.project / "absent.db")})
+        self.assertEqual(res.returncode, 0, res.stdout)
+        self.assertIn("6 notes, 5 with source: 4 ok, 1 skipped, 0 broken", res.stdout)
+        self.assertIn("- project/good-file: source `docs/adr.md` — ok (file exists)", res.stdout)
+        self.assertIn("- project/good-line: source `docs/adr.md:2` — ok (line 2 of 3)", res.stdout)
+        self.assertIn(f"- project/good-abs: source `{docs / 'adr.md'}` — ok (file exists)", res.stdout)
+        self.assertIn("- project/good-url: source `https://example.com/adr` — ok (URL syntax)", res.stdout)
+        self.assertIn("- project/free-text: source `PR #12` — skipped", res.stdout)
+        self.assertNotIn("no-source", res.stdout)
+
+    def test_verify_reports_broken_sources_and_exits_1(self):
+        docs = self.project / "docs"
+        docs.mkdir()
+        (docs / "adr.md").write_text("one\ntwo\n", encoding="utf-8")
+        note(self.knowledge, "missing", "m", extra=["source: docs/missing.md"])
+        note(self.knowledge, "out-of-range", "l", extra=["source: docs/adr.md:9"])
+        note(self.knowledge, "bad-url", "u", extra=["source: https://"])
+        note(self.knowledge, "ok-file", "k", extra=["source: docs/adr.md:1"])
+        res = self.cli_result("verify", env_extra={"LORE_DB": str(self.project / "absent.db")})
+        self.assertEqual(res.returncode, 1, res.stdout)
+        self.assertIn("4 with source: 1 ok, 0 skipped, 3 broken", res.stdout)
+        self.assertIn("- project/missing: source `docs/missing.md` — broken "
+                      "(file not found: docs/missing.md)", res.stdout)
+        self.assertIn("- project/out-of-range: source `docs/adr.md:9` — broken "
+                      "(line 9 out of range (file has 2 line(s)))", res.stdout)
+        self.assertIn("- project/bad-url: source `https://` — broken (malformed URL)", res.stdout)
+        self.assertIn("- project/ok-file: source `docs/adr.md:1` — ok (line 1 of 2)", res.stdout)
+
+    def test_verify_lore_uri_skipped_without_a_local_db(self):
+        note(self.knowledge, "lore-note", "l", extra=["source: lore://sess-42/7"])
+        note(self.knowledge, "malformed", "b", extra=["source: lore://sess-42"])
+        res = self.cli_result("verify", env_extra={"LORE_DB": str(self.project / "absent.db")})
+        self.assertEqual(res.returncode, 1, res.stdout)  # only the malformed URI is broken
+        self.assertIn("- project/lore-note: source `lore://sess-42/7` — skipped "
+                      "(local lore db not present)", res.stdout)
+        self.assertIn("- project/malformed: source `lore://sess-42` — broken "
+                      "(malformed lore URI; expected lore://<session_id>/<chunk_id>)", res.stdout)
+
+    def test_verify_lore_uri_against_temp_sqlite_db(self):
+        db = self.project / "lore.db"
+        conn = sqlite3.connect(str(db))
+        conn.executescript(
+            "CREATE TABLE sessions (id INTEGER PRIMARY KEY, session_id TEXT UNIQUE NOT NULL);"
+            "CREATE TABLE chunks (id INTEGER PRIMARY KEY, session_id INTEGER NOT NULL, "
+            "content TEXT NOT NULL);"
+            "INSERT INTO sessions (id, session_id) VALUES (1, 'sess-42');"
+            "INSERT INTO chunks (id, session_id, content) VALUES (7, 1, 'hello');"
+        )
+        conn.commit()
+        conn.close()
+        note(self.knowledge, "found", "f", extra=["source: lore://sess-42/7"])
+        note(self.knowledge, "missing-chunk", "m", extra=["source: lore://sess-42/99"])
+        note(self.knowledge, "missing-session", "s", extra=["source: lore://other/7"])
+        res = self.cli_result("verify", env_extra={"LORE_DB": str(db)})
+        self.assertEqual(res.returncode, 1, res.stdout)
+        self.assertIn("3 with source: 1 ok, 0 skipped, 2 broken", res.stdout)
+        self.assertIn("- project/found: source `lore://sess-42/7` — ok "
+                      "(chunk 7 in session sess-42)", res.stdout)
+        self.assertIn("- project/missing-chunk: source `lore://sess-42/99` — broken "
+                      "(chunk 99 not found in session sess-42)", res.stdout)
+        self.assertIn("- project/missing-session: source `lore://other/7` — broken "
+                      "(chunk 7 not found in session other)", res.stdout)
 
 
 if __name__ == "__main__":

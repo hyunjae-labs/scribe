@@ -104,5 +104,8 @@ Default locations: `.scribe/knowledge/<slug>.md` at the project root; shared not
 `~/.claude/scribe/shared/<slug>.md`.
 
 Optional provenance fields (`source`, `verified`, `confidence`, `supersedes`) can be
-added to front matter when known; notes without them stay valid. Check them with
-`python3 scripts/scribe.py --project "${CLAUDE_PROJECT_DIR}" lint`.
+added to front matter when known; notes without them stay valid. A note named in
+`supersedes:` is hidden from the session-start catalog and from search by default, so
+name the note this one replaces. Check the fields with
+`python3 scripts/scribe.py --project "${CLAUDE_PROJECT_DIR}" lint`, and confirm
+`source:` links (files, URLs, `lore://<session_id>/<chunk_id>`) with `verify`.

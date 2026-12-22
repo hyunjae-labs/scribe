@@ -8,7 +8,7 @@ updated: {{today}}
 # source: {{where this came from (PR, commit, ticket, conversation date)}}
 # verified: {{true | false | yes | no | YYYY-MM-DD}}
 # confidence: {{high | medium | low}}
-# supersedes: {{slug of the note this replaces}}
+# supersedes: {{slug of the note this replaces (comma-separated for several)}}
 ---
 
 {{Core fact or rule — one sentence, the thing you must remember}}

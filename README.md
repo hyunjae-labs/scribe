@@ -18,7 +18,7 @@ Coding agents forget what they learned when a session ends, so the same trap cos
 
 Built by Hyunjae Lim ([hyunjae-labs](https://github.com/hyunjae-labs)) in May 2026 and shared on 2026-11-01.
 
-Version **0.5.2** — see [Changes](#changes).
+Version **0.5.2** — see [Changes](#changes). How scribe pairs with [lore](https://github.com/hyunjae-labs/lore), and how `supersedes` and `source:` work: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ---
 
@@ -148,7 +148,7 @@ scribe/
 │   ├── run-hook.cmd        ← cross-platform wrapper (Windows + Unix)
 │   └── hooks.json          ← Claude Code hook registration
 ├── scripts/
-│   ├── scribe.py           ← search, garden reports and schema lint for the skills
+│   ├── scribe.py           ← search, garden, lint and verify for the skills and users
 │   └── eval_search.py      ← search benchmark runner (see evals/README.md)
 ├── skills/
 │   ├── scribe-review/
@@ -160,6 +160,8 @@ scribe/
 │   │   └── SKILL.md
 │   └── scribe-garden/
 │       └── SKILL.md
+├── docs/
+│   └── ARCHITECTURE.md     ← two-layer design with lore, supersedes, source: and verify
 ├── evals/
 │   ├── README.md           ← search benchmark: how to run and measured baseline
 │   ├── search_queries.json ← 20 labeled queries for the search benchmark
@@ -173,9 +175,15 @@ Search benchmark on a checked-in synthetic fixture (not part of the unit tests):
 
 Notes may add optional provenance fields to front matter when known: `source`,
 `verified` (`true`/`false`/`yes`/`no` or `YYYY-MM-DD`), `confidence`
-(`high`/`medium`/`low`) and `supersedes` (a note slug). Existing notes without
-them stay valid. `python3 scripts/scribe.py --project <dir> lint` checks those
-fields and malformed front matter, and exits 1 when any note has a problem.
+(`high`/`medium`/`low`) and `supersedes` (a note slug, or a comma-separated
+list). Existing notes without them stay valid. A note named in another note's
+`supersedes:` is hidden from the session-start catalog and from `search` by
+default; `search --include-superseded` shows it as history.
+`python3 scripts/scribe.py --project <dir> lint` checks those fields and
+malformed front matter, and `verify` checks `source:` links — a project-relative
+or absolute path with optional `:line`, an `http(s)://` URL (syntax only), or
+`lore://<session_id>/<chunk_id>` against `~/.lore/lore.db` when it exists. Both
+exit 1 when they find a problem.
 
 ---
 

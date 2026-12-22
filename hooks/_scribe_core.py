@@ -146,6 +146,53 @@ def read_map(project):
     return None
 
 
+def supersedes_targets(meta):
+    """The note slugs a note's `supersedes:` field names: one slug, a
+    comma-separated list, or [a, b]. Blank entries and backticks are dropped."""
+    raw = str(meta.get("supersedes") or "").strip()
+    if raw.startswith("[") and raw.endswith("]"):
+        raw = raw[1:-1]
+    targets = [t.strip().strip("`").strip() for t in raw.split(",")]
+    return [t for t in targets if t]
+
+
+def superseded_slugs(notes):
+    """Stems of notes that another note supersedes, so callers can hide them.
+
+    Each note is a dict with `stem`, `name` and `meta`. A target is hidden when
+    it is reachable through `supersedes:` from a note that nothing supersedes,
+    so a chain (a supersedes b, b supersedes c) hides b and c. A cycle (a ↔ b),
+    a self-reference or an unknown target hides nothing, so bad input never
+    silently removes a note from view.
+    """
+    by_key = {}
+    for i, n in enumerate(notes):
+        keys = {n["stem"], str(n.get("name") or "").strip()} - {""}
+        for key in keys:
+            if key not in by_key:
+                by_key[key] = i
+            elif by_key[key] != i:
+                by_key[key] = None  # two notes answer to this slug: do not guess
+    edges = [set() for _ in notes]
+    indegree = [0] * len(notes)
+    for i, n in enumerate(notes):
+        for target in supersedes_targets(n.get("meta") or {}):
+            j = by_key.get(target)
+            if j is None or j == i or j in edges[i]:
+                continue
+            edges[i].add(j)
+            indegree[j] += 1
+    hidden = set()
+    stack = [i for i in range(len(notes)) if indegree[i] == 0]
+    while stack:
+        i = stack.pop()
+        for j in edges[i]:
+            if j not in hidden:
+                hidden.add(j)
+                stack.append(j)
+    return {notes[i]["stem"] for i in hidden}
+
+
 # ---------------------------------------------------------------- hits
 
 def now_iso(seconds_ago=0):
