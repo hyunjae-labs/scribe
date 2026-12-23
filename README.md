@@ -24,6 +24,8 @@ Version **0.9.0** — see [Changes](#changes). How scribe pairs with [lore](http
 
 ## What it does
 
+![Lessons are picked from the conversation, put in one of four places, and used by the next session](docs/how-en.png)
+
 Five hooks and three skills, in three layers.
 
 **Find what is known**
