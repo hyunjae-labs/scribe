@@ -1,6 +1,6 @@
 # scribe
 
-**Claude Code forgets what it learned when a session ends. scribe makes it write each lesson down where the next session will find it.** Free and open source (MIT); the hooks are plain Python.
+**Claude Code forgets what it learned when a session ends. scribe makes it write each lesson down where the next session will find it.** Free and open source (MIT); the hooks are plain Python. [한국어 README](README.ko.md)
 
 ```
 /plugin marketplace add hyunjae-labs/scribe
