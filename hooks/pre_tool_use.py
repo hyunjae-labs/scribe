@@ -11,7 +11,6 @@ block. In three days of real use they caught one real mistake in about a dozen
 matches; the rest matched text inside scripts, notes and records rather than
 real commands, and the blocks interrupted work, so 0.5.0 removed them.
 """
-import json
 import os
 import sys
 import time
@@ -44,7 +43,7 @@ def main() -> None:
         return  # recursion guard: never log Reads inside the worker's own claude -p session
     dirs = core.Dirs()
     try:
-        data = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace") or "{}")
+        data = core.hook_input()
         tool = str(data.get("tool_name") or "")
         tool_input = data.get("tool_input") or {}
         session = str(data.get("session_id") or "")[:8]

@@ -6,6 +6,7 @@ under <project_root>/.scribe/. Shared notes, read in every project, live
 in SCRIBE_SHARED_DIR (default ~/.claude/scribe/shared). The rules themselves
 are in _scribe_core.Dirs, which the import-light PreToolUse hook uses directly.
 """
+import logging
 import os
 from pathlib import Path
 
@@ -33,6 +34,18 @@ CATALOG_BUDGET = _int_env("SCRIBE_CATALOG_BUDGET", 6000)  # map + titles at sess
 MAP_BUDGET = _int_env("SCRIBE_MAP_BUDGET", 1500)          # the project map's share of it
 
 
-def ensure_dirs() -> None:
-    KNOWLEDGE_DIR.mkdir(parents=True, exist_ok=True)
-    SHARED_DIR.mkdir(parents=True, exist_ok=True)
+def start_logging() -> bool:
+    """Create the folders and log to hook.log. False in a project that cannot be
+    written: a hook must not show an error at every turn there."""
+    try:
+        KNOWLEDGE_DIR.mkdir(parents=True, exist_ok=True)
+        logging.basicConfig(handlers=[logging.FileHandler(str(LOG_FILE), encoding="utf-8")],
+                            level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    except OSError:
+        logging.disable(logging.CRITICAL)
+        return False
+    try:
+        SHARED_DIR.mkdir(parents=True, exist_ok=True)
+    except OSError as e:  # this project's part still works
+        logging.warning("no folder for shared notes: %s", e)
+    return True

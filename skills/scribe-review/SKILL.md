@@ -1,6 +1,6 @@
 ---
 name: scribe-review
-description: Review the current session and route each new finding to one place: Claude Code Memory (personal corrections/preferences), project knowledge (the record folders the project's CLAUDE.md names, default .scribe/knowledge/), shared notes read in every project (~/.claude/scribe/shared/), a one-line pointer in CLAUDE.md, a repo test, or a fix to a skill file. Also turns the candidate notes waiting in .scribe/pending/ into notes or drops them. Keeps the project map in step. A background worker already records ordinary lessons, so use this only when the user asks to record or review something, or when a [SCRIBE] prompt or the session-start list asks for it (SCRIBE_AUTO_NOTES=0).
+description: Review the current session and route each new finding to one place: Claude Code Memory (personal corrections/preferences), project knowledge (the record folders the project's CLAUDE.md names, default .scribe/knowledge/), shared notes read in every project (~/.claude/scribe/shared/), a one-line pointer in the project's CLAUDE.md, a repo test, or a fix to a skill file. Also turns the candidate notes waiting in .scribe/pending/ into notes or drops them, and settles the changes that wait for the user's decision. Keeps the project map in step. A background worker already records ordinary lessons, so use this only when the user asks to record or review something, or when a [SCRIBE] prompt or the session-start list asks for it (SCRIBE_AUTO_NOTES=0).
 allowed-tools:
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/scribe.py" *)
 ---
@@ -39,7 +39,7 @@ Do NOT duplicate content between destinations; link instead.
     this project (with its commit or test), keep it here and end the shared note with
     `**Source:**` and the record's absolute path.
 
-→ One line in CLAUDE.md (and AGENTS.md if present)
+→ One line in the project's own CLAUDE.md (and AGENTS.md if present), never the global one
   - At session start only titles are listed (shared notes first, then this project's,
     within a size budget; a long project list collapses to one pointer line). Write a
     `description:` that says when the note matters.
@@ -58,7 +58,7 @@ Do NOT duplicate content between destinations; link instead.
 
 Do NOT write anywhere:
   - Things derivable from reading code or docs
-  - One-time task details
+  - One-time task details or the current state of some work: only what the next session needs
 
 ---
 
@@ -72,6 +72,13 @@ grep -rilE "<keyword>|<variant>" ~/.claude/scribe/shared .scribe/knowledge <the 
 ```
 
 - Found → edit that file and set `updated:` to today. Do not create a second file on the same topic.
+  The same meaning in other words is the same item: edit it instead of adding one.
+- Rules with a different condition, scope or exception are different rules. Do not merge them.
+- When a decision changed, replace the old text with what holds now; leave no history of the change.
+- When a finding contradicts a record, decide: facts by the code and settings, how to work by the
+  user's latest instruction. If neither settles it, leave the record as it is and say so in one line
+  at the end.
+- Keep the user's quoted words and rules that forbid something as they are, unless the user agrees.
 - Before leaving a status statement in a file you touch ("not fixed", "works", a current value
   or version), check it against the code or the real environment. Bumping `updated:` makes the
   whole page look checked today: correct what is wrong, mark "(unverified)" what you could not check.
@@ -123,7 +130,20 @@ many and go on only if the user wants to or records need no approval.
 
 ---
 
-## Step 6: Ask, write, report
+## Step 6: Settle the changes that wait for the user
+The background worker may not touch CLAUDE.md, a rule that forbids something, or the user's own
+words. It puts such changes on a list:
+
+```bash
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/scribe.py" --project "${CLAUDE_PROJECT_DIR}" decide
+```
+"No change waits for a decision." → skip this step. Otherwise show each in one short line in the
+user's language and ask yes or no, whatever the project says about approval. Then
+`decide --accept <numbers>` or `decide --drop <numbers>`; a dropped one is not proposed again.
+
+---
+
+## Step 7: Ask, write, report
 Ask the user before writing or dropping, unless the user or the project instructions say records
 need no approval. Show one list, one line each: what, where to (or "drop"), why.
 After writing, report in one line what was recorded and where, and how many candidates were

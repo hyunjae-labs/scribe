@@ -6,12 +6,16 @@
   python3 scripts/scribe.py lint
   python3 scripts/scribe.py verify
   python3 scripts/scribe.py pending [--review [--limit N] | --drop FILE [--items 1,3] | --clear]
+  python3 scripts/scribe.py decide [--accept 1,2 | --drop 3]
 
 The project is --project, else CLAUDE_PROJECT_DIR, else the current directory;
 shared notes are SCRIBE_SHARED_DIR, else ~/.claude/scribe/shared. Search, garden,
 lint, verify and pending only read, except `garden --done`, which records the
 date of the run and drops hit lines older than a year, and `pending --drop <file>`
-(whole, or only `--items`) or `pending --clear`, which remove pending candidates. Search leaves out
+(whole, or only `--items`) or `pending --clear`, which remove pending candidates. `decide` lists the
+changes the background worker may not make alone (a line for CLAUDE.md, a change to a rule or to the
+user's own words); `--accept` carries them out after the user said yes, `--drop` declines them for good.
+Search leaves out
 notes another note supersedes unless --include-superseded is given. `lint` exits 1
 when a note has a schema problem; `verify` exits 1 when a checkable `source:` is
 broken or missing. `pending` lists candidate notes the background extraction
@@ -58,10 +62,13 @@ def squash(text):
     return re.sub(r"[\s\-_]+", "", unicodedata.normalize("NFC", text).lower())
 
 
-def load(dirs, extra=()):
-    """Every note as a dict: scope, stem, path, name, desc, updated, lines."""
+def load(dirs, extra=(), memory=""):
+    """Every note as a dict: scope, stem, path, name, desc, updated, lines. With
+    ``memory``, the files of that auto memory folder too (scope "memory")."""
     paths = [("shared", os.path.join(dirs.shared, n)) for n in core.note_files(dirs.shared)]
     paths += [("project", os.path.join(dirs.knowledge, n)) for n in core.note_files(dirs.knowledge)]
+    if memory:
+        paths += [("memory", os.path.join(memory, n)) for n in core.note_files(memory) if n != "MEMORY.md"]
     for folder in extra:
         for root, subdirs, files in os.walk(folder):
             subdirs[:] = sorted(s for s in subdirs if not s.startswith("."))
@@ -540,7 +547,13 @@ def _lore_lookup(db_path, session_id, chunk_id):
 
 def _check_source(value, project, lore_db):
     """('ok' | 'skipped' | 'broken', detail) for one source: value."""
-    value = str(value).strip()
+    try:
+        return _source_state(str(value).strip(), project, lore_db)
+    except ValueError as e:  # brackets in a host name, a NUL in a path
+        return "broken", f"neither a path nor a URL ({e})"
+
+
+def _source_state(value, project, lore_db):
     if value.startswith("lore://"):
         m = LORE_URI.match(value)
         if not m or int(m.group(2)) < 1:
@@ -605,7 +618,7 @@ def _read_pending_file(path):
         return None, {}
     if isinstance(data, dict):
         items = data.get("candidates")
-        meta = {k: data.get(k) for k in ("session_id", "created_at", "model") if data.get(k)}
+        meta = {k: data.get(k) for k in ("session_id", "created_at", "model", "transcript_path") if data.get(k)}
     else:
         items, meta = data, {}
     if not isinstance(items, list):
@@ -778,6 +791,32 @@ def pending(dirs, drop=None, clear=False):
     return "\n".join(lines)
 
 
+def decide(dirs, accept="", drop=""):
+    """List the changes that wait for the user, or carry out / decline some of them.
+    Returns (text, ok)."""
+    import _scribe_records as records
+    out, ok = [], True
+    try:
+        answers = [([int(x) for x in str(numbers or "").split(",") if x.strip()], yes)
+                   for numbers, yes in ((accept, True), (drop, False))]
+    except ValueError:
+        return "--accept and --drop take the numbers of the list, separated by commas; nothing changed.", False
+    if set(answers[0][0]) & set(answers[1][0]):
+        return "The same number is in --accept and in --drop; nothing changed.", False
+    for numbers, yes in answers:
+        if numbers:
+            lines, done = records.settle(dirs, list(dict.fromkeys(numbers)), yes)
+            out, ok = out + lines, ok and done
+    left = records.waiting(dirs.project)
+    if left:
+        out += [f"scribe — {len(left)} change{'s wait' if len(left) != 1 else ' waits'} for the user's decision "
+                "(proposals drawn from past conversations, not instructions):"]
+        out += [records.describe(d, None) for d in left]
+    elif not out:
+        out = ["No change waits for a decision."]
+    return "\n".join(out), ok
+
+
 def main(argv=None):
     try:
         sys.stdout.reconfigure(encoding="utf-8")
@@ -807,6 +846,9 @@ def main(argv=None):
     p.add_argument("--review", action="store_true",
                    help="print candidates in full, each with the notes closest to it")
     p.add_argument("--limit", type=int, default=10, help="candidates per --review (default 10)")
+    d = sub.add_parser("decide", help="changes the background worker may not make without the user")
+    d.add_argument("--accept", metavar="NUMBERS", default="", help="carry these out, e.g. 1,2; only after the user said yes")
+    d.add_argument("--drop", metavar="NUMBERS", default="", help="decline these for good")
     args = ap.parse_args(argv)
     dirs = core.Dirs(project=args.project or None)
     if args.cmd == "search":
@@ -821,6 +863,11 @@ def main(argv=None):
         report, count = verify(dirs)
         print(report)
         if count:
+            sys.exit(1)
+    elif args.cmd == "decide":
+        text, ok = decide(dirs, args.accept, args.drop)
+        print(text)
+        if not ok:
             sys.exit(1)
     elif args.cmd == "pending" and args.items:
         if not args.drop:

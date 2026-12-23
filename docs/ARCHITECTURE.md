@@ -93,48 +93,109 @@ Notes are kept outside the conversation, by an incremental worker:
   never blocked. At `SessionStart`, one detached worker goes through every
   cursor in `.scribe/cursors/` still behind an existing transcript (crash
   recovery), and decides on candidates that still wait.
+- **Enough to read** — a model call on a few lines costs nearly as much for the
+  decision as one on a full slice, and sees less. So a conversation that goes on
+  (the Stop trigger, or any other session written to within 10 minutes) is read
+  once it has 6,000 characters of new text. `PreCompact` and `SessionEnd` read
+  everything, and wait up to 15 minutes for a worker that is already running.
 - **Cursor** — `.scribe/cursors/<safe-sid>.json` holds
-  `{session_id, transcript_path, offset, updated_at}`. It is
-  registered before the first model call, so a run that fails is found again.
+  `{session_id, transcript_path, offset, updated_at}`. It is set at 0 when a
+  conversation starts (`bookmark: true` until a worker has been started for
+  it), so one that is killed before any trigger, or whose run fails, is found
+  by the sweep at a later session start. The first worker decides where reading
+  starts: at the beginning, but not more than a day before the bookmark was set
+  (a conversation resumed after months is not paid for from its beginning), and
+  after the lines a fork copied, which keep the `sessionId` they came with.
   A slice is the complete JSONL lines after `offset` up to 12k characters of
   user/assistant text; tool output does not count towards the cap, and meta
-  turns and compaction summaries are left out. A truncated, replaced or
-  misaligned file resets to 0. A worker repeats slices to the end of the
-  transcript, then does the other sessions left behind, up to 20 model calls.
+  turns, subagent turns and compaction summaries are left out. Of a turn over
+  4,000 characters the first and the last 2,000 are kept: what the person typed
+  stands before or after a long paste. In a truncated or replaced file, reading
+  starts where it would for a conversation met in the middle. A worker repeats
+  slices to the end of the transcript, then does the other sessions left behind,
+  up to 20 model calls.
+- **Only this computer's conversations** — a cursor counts only when its
+  transcript is a file under `<config>/projects/`, and a pending candidate only
+  when it names one. A repository can bring a `.scribe/` folder along; without
+  this, a stranger's text could be recorded as the user's words.
+  A note or an instruction file there that is a link out of the project is not
+  changed either.
 - **Runner** — `claude -p --model $SCRIBE_WORKER_MODEL --output-format json
-  --no-session-persistence --tools "" --strict-mcp-config --setting-sources ""`:
-  the slice is untrusted text, so the child has no tools, MCP servers, or user
-  and project settings (permission mode, hooks) (default model `haiku`; `SCRIBE_WORKER_TIMEOUT`
-  defaults to 120 s), with `SCRIBE_WORKER=1` in the child env. Every scribe
-  hook exits 0 immediately when that variable is set, so the worker's own
-  Claude session cannot trigger scribe again.
+  --no-session-persistence --tools "" --strict-mcp-config --setting-sources ""
+  --system-prompt "…"`: the slice is untrusted text, so the child has no tools,
+  MCP servers, or user and project settings (permission mode, hooks).
+  `SCRIBE_WORKER=1` is in the child env, and every scribe hook exits 0
+  immediately when it is set, so the worker's own Claude session cannot trigger
+  scribe again. A prompt is sent once, so it is not written to the prompt cache
+  (`DISABLE_PROMPT_CACHING=1`; a write costs more than plain input), and the
+  effort is fixed at medium: more finds nothing more, and a
+  `CLAUDE_CODE_EFFORT_LEVEL=max` of the user's would cost four times as much.
+- **Prompt** — the task stands after the conversation, which is marked as data.
+  With the task only before it, a model often answered the last turn instead of
+  extracting anything (9% of the calls of 0.8.1 gave no JSON, and half of the
+  others nothing).
+- **Who said it** — a turn is `user:` only when the person typed it. Notices,
+  scheduled prompts, SDK calls, other sessions' messages and pasted text are
+  `automatic:`, by the marks Claude Code writes in the transcript (transcripts
+  of older versions have none; their user turns count as the user's). Blocks
+  inside a typed turn that the person did not type (reminders, command output,
+  an IDE selection, a paste) do not count as their words either.
 - **Deterministic gate (no LLM)** — a candidate is accepted only when a
   non-empty `evidence_quote` is a literal substring of the extracted
   transcript slice (whitespace-normalised only; fabricated quotes are
-  rejected) and `source:`, when given, passes the same check as `verify`
-  (missing file or out-of-range line, bad URL or malformed `lore://` rejects;
-  free text is skipped). Empty quotes are kept but marked
-  `evidence_verified: false`.
+  rejected). A `preference` needs a quote from the user's own typing. Empty
+  quotes of other types are kept but marked `evidence_verified: false`. A
+  `source:` that `verify` would call broken is left out of the candidate.
 - **Output** — accepted candidates are written atomically to
   `.scribe/pending/<session-prefix>-<timestamp>.json`; this step never
   edits a note. `python3 scripts/scribe.py --project <dir> pending` lists them
   (`--drop <file>` / `--clear` removes them).
-- **Curation** — the same worker then gives the candidates, with the closest
-  notes in full, to `SCRIBE_CURATOR_MODEL` (default `sonnet`), which has no
-  tools and answers drop, merge or new as JSON. `_scribe_curator.py` validates
-  each decision and writes: new files only (never overwriting), merges as one
-  appended dated paragraph to a note that was shown, nothing without a verified
-  quote or with text that looks like a credential. Decisions are logged in
-  `.scribe/auto_notes.jsonl`; three undecided tries leave a candidate in
-  `.scribe/pending/` for `/scribe-review`. `SCRIBE_AUTO_NOTES=0` stops before
-  this step and restores the in-session reflect prompt.
+- **Decision** — the same worker then gives the candidates to
+  `SCRIBE_CURATOR_MODEL` (default `sonnet`), again without tools, together with
+  the closest notes and memory files (superseded ones left out), the memory
+  index, the CLAUDE.md files sessions already read, and the changes the user was
+  already asked about. It
+  answers drop, edit, new, claude_md or ask as JSON; `_scribe_curator.py`
+  checks each decision and `_scribe_records.py` does the writing:
+  - **new** never overwrites a file. Scope `memory` is refused without a
+    verified `preference`; the user's words and their date are added by code.
+  - **edit** replaces text that occurs exactly once in a record the model was
+    shown, or adds to its end. The original is copied to a history folder
+    first. A passage that forbids something (also by its heading, or by the
+    "Never:" its list stands under) or quotes the user must come out unchanged
+    and in its place, and a change of more than 200 characters may not take more
+    than half of the text; otherwise it waits for the user. The check knows the
+    usual wordings, most of them in English, Korean, Japanese and Chinese; the
+    prompt asks for the same in any language.
+  - **claude_md** and **ask** only put a change on the list in
+    `.scribe/decisions.json`. Session start shows each once a day for up to
+    seven days (not in headless runs); `scribe.py decide` carries it out or
+    declines it for good. The global CLAUDE.md is read, never written.
+  - Nothing is written without a verified quote or with text that looks like a
+    credential.
+  Decisions are logged in `.scribe/auto_notes.jsonl`; three undecided tries
+  leave a candidate in `.scribe/pending/` for `/scribe-review`.
+  `SCRIBE_AUTO_NOTES=0` stops before this step and restores the in-session
+  reflect prompt.
+- **Memory folder** — Claude Code's auto memory of the project:
+  `<config>/projects/<name>/memory/`, where `<name>` is the path of the main
+  checkout (its worktrees and subfolders share it) with every character that is
+  not a letter or digit as `-`. `autoMemoryDirectory`, `autoMemoryEnabled`,
+  `CLAUDE_CONFIG_DIR` and `CLAUDE_CODE_DISABLE_AUTO_MEMORY` are respected; when
+  the folder does not exist, nothing is written there.
 - **Crash safety** — a `.scribe/worker.lock` PID lock allows one worker per
   project and recovers a stale lock from a dead PID. The cursor advances only
   after a clean run: a missing `claude` CLI, timeout, runner error or
-  unparseable JSON exits 0 and leaves the cursor in place so the next trigger
-  retries. Three unparseable answers for one slice skip it, so it is not paid
-  for forever. A lock not refreshed for an hour is stale even when its PID is
-  alive (PID reuse after a reboot).
+  unusable answer exits 0 and leaves the cursor in place so a later trigger
+  retries. What fails for free (no network, a usage limit) is retried without
+  end. A timeout or an unusable answer may have been paid for: sweeps wait 10
+  minutes before the next try, then four times as long after each failure, and
+  the slice is skipped after six timeouts or three unusable answers (one of
+  these counts as two timeouts). A
+  transcript that breaks the worker does not keep the others from being read.
+  A lock not refreshed for an hour is stale even when its PID is alive (PID
+  reuse after a reboot, a computer that slept); a worker that finds its lock
+  taken over drops its answer and stops.
 
 ## Scope: why scribe is a local plugin today
 
@@ -143,7 +204,7 @@ state is files — notes in the repository (`.scribe/knowledge/`), shared notes
 in `~/.claude/scribe/shared/`, a per-project hits log, worker cursors and
 pending candidates. The background worker is the only piece that leaves the
 session; it calls the locally installed `claude` CLI and writes only to
-`.scribe/`.
+`.scribe/`, the shared folder and the project's auto memory.
 
 The natural upgrade path for a multi-user service keeps the same contract and
 changes only the trigger and the gate:

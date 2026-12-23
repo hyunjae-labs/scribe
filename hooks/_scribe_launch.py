@@ -4,9 +4,7 @@ Reads the hook JSON from stdin, spawns scripts/extract_worker.py detached and
 returns immediately. It never blocks or writes hook output, and it exits early
 inside a worker's own ``claude -p`` session (SCRIBE_WORKER=1).
 """
-import json
 import os
-import sys
 
 import _scribe_core as core
 import _scribe_worker as worker
@@ -16,11 +14,8 @@ def launch_from_hook(event_name):
     if os.environ.get("SCRIBE_WORKER") == "1":
         return
     try:
-        raw = sys.stdin.read()
-        data = json.loads(raw) if raw.strip() else {}
+        data = core.hook_input()
     except Exception:
-        return
-    if not isinstance(data, dict):
         return
     session_id = data.get("session_id")
     transcript_path = data.get("transcript_path")

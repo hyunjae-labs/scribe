@@ -2,9 +2,10 @@
 
 Spawned by hooks/pre_compact.py, hooks/session_end.py and the SessionStart
 crash-recovery sweep. Reads new transcript bytes since the session cursor,
-asks ``claude -p --model $SCRIBE_WORKER_MODEL`` (default ``haiku``) for strict
+asks ``claude -p --model $SCRIBE_WORKER_MODEL`` (default ``sonnet``) for strict
 JSON candidate notes, verifies evidence_quote and source: deterministically,
-and writes verified candidates to .scribe/pending/. Never edits active notes.
+writes verified candidates to .scribe/pending/, and lets _scribe_curator decide
+where each belongs (unless SCRIBE_AUTO_NOTES is off).
 Without --session it only works through the sessions left behind.
 Always exits 0 so it can never break a Claude Code session.
 
@@ -27,10 +28,12 @@ def main(argv=None):
     ap.add_argument("--project", default="")
     ap.add_argument("--session", default="")
     ap.add_argument("--transcript", default="")
+    ap.add_argument("--running", action="store_true",
+                    help="the session goes on: read it only when enough is new")
     args = ap.parse_args(argv)
     project = args.project or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()
     try:
-        worker.run_worker(project, args.session, args.transcript)
+        worker.run_worker(project, args.session, args.transcript, running=args.running)
     except Exception as e:  # detached: log and exit quietly
         worker.log_event(project, "worker: unexpected error: %r" % (e,))
     return 0

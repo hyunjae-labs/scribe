@@ -7,6 +7,7 @@ it on every Read.
 import json
 import os
 import re
+import sys
 import time
 
 SKIP = {"INDEX.MD", "LOG.MD", "MAP.MD"}
@@ -50,12 +51,25 @@ class Dirs:
         return path
 
 
+def config_dir():
+    """Claude Code's own folder."""
+    return os.path.expanduser(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join("~", ".claude"))
+
+
 def _under(path, base):
     try:
         return os.path.commonpath([os.path.abspath(path), os.path.abspath(base)]) \
             == os.path.abspath(base)
     except ValueError:  # different drives on Windows
         return False
+
+
+def hook_input():
+    """The JSON object Claude Code hands a hook, UTF-8 on every platform. Raises
+    ValueError on broken JSON."""
+    raw = sys.stdin.buffer.read().decode("utf-8-sig", "replace")
+    data = json.loads(raw) if raw.strip() else {}
+    return data if isinstance(data, dict) else {}
 
 
 # ---------------------------------------------------------------- notes

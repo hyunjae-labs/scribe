@@ -1,6 +1,9 @@
 """Stop hook — every 10th turn of this session, and at the first Stop after a
-compaction, start the background worker on what is new, without a word in the
-conversation. With SCRIBE_AUTO_NOTES=0, inject the SCRIBE review prompt instead.
+compaction, start the background worker, without a word in the conversation. The
+worker reads what is new once that is enough to be worth a model call. With
+SCRIBE_AUTO_NOTES=0, inject the SCRIBE review prompt instead.
+Every turn also makes sure the conversation is bookmarked for the worker, in case
+it is killed before a worker ran (session_start bookmarks it first).
 
 stdin JSON: hook_event_name, session_id, stop_hook_active
 The count is kept per session in .scribe/turns/ (see _scribe_turns).
@@ -11,10 +14,11 @@ import os
 import sys
 
 from datetime import date
+import _scribe_core as core
 import _scribe_curator as curator
 import _scribe_turns as turns
 import _scribe_worker as worker
-from _scribe_paths import PROJECT_ROOT, ROOT, LOG_FILE, TURNS_DIR, KNOWLEDGE_DIR, SHARED_DIR, ensure_dirs
+from _scribe_paths import PROJECT_ROOT, ROOT, LOG_FILE, TURNS_DIR, KNOWLEDGE_DIR, SHARED_DIR, start_logging
 
 try:
     sys.stdout.reconfigure(encoding="utf-8")  # Windows pipes default to the local code page
@@ -69,7 +73,8 @@ Route each finding to one place — do NOT duplicate, link instead:
 
 Only note titles are listed at session start, so give each note a clear
 description. If every session must know the rule itself, also add one line to
-CLAUDE.md (and AGENTS.md) that points to the note.
+this project's own CLAUDE.md (and AGENTS.md) that points to the note. Never to
+the global CLAUDE.md.
 
 → TEST: a technical mistake that recurred although a note existed
   → a repo test that fails on the pattern, plus the note and the CLAUDE.md line.
@@ -78,8 +83,13 @@ CLAUDE.md (and AGENTS.md) that points to the note.
   → fix that skill's SKILL.md.
 
 When writing a note:
+- Search what is recorded first. Same meaning in other words → edit that item;
+  rules with a different condition, scope or exception stay apart.
+- When a decision changed, replace the old text with what holds now; leave no
+  history of the change. On a conflict, the code and the user's latest
+  instruction win; if you cannot tell, leave the text and say so in one line.
 - Record only what a future session would otherwise get wrong (skip trivia
-  derivable from code or git log).
+  derivable from code or git log, and one-time task state).
 - Include `source:` (file path or `lore://<session_id>/<chunk_id>`) when known,
   so `scribe.py verify` can check it deterministically.
 - When a finding replaces an older decision or note, write `supersedes: <old-slug>`
@@ -94,16 +104,12 @@ in one line.
 def main() -> None:
     if os.environ.get("SCRIBE_WORKER") == "1":
         sys.exit(0)  # recursion guard: never run inside the worker's own claude -p session
-    ensure_dirs()
-    logging.basicConfig(filename=str(LOG_FILE), level=logging.INFO,
-                        format="%(asctime)s %(levelname)s %(message)s")
+    if not start_logging():
+        sys.exit(0)
     try:
-        raw = sys.stdin.read()
-        data = json.loads(raw) if raw.strip() else {}
+        data = core.hook_input()
     except Exception as e:
         logging.error("stop stdin parse error: %s", e)
-        sys.exit(0)
-    if not isinstance(data, dict):
         sys.exit(0)
 
     if data.get("stop_hook_active"):
@@ -111,6 +117,10 @@ def main() -> None:
 
     sid = data.get("session_id")
     label = str(sid or "?")[:8]
+    try:
+        worker.bookmark(PROJECT_ROOT, sid, data.get("transcript_path"))
+    except Exception as e:
+        logging.error("stop hook: session=%s bookmark failed: %s", label, e)
     try:
         state = turns.load(TURNS_DIR, sid)
         state["count"] += 1
@@ -125,7 +135,7 @@ def main() -> None:
         logging.info("stop hook: session=%s turn=%d → review%s", label, state["count"],
                      " (after compact)" if after_compact else "")
         if curator.enabled():  # the background worker records; the conversation goes on
-            worker.spawn_worker(PROJECT_ROOT, sid, data.get("transcript_path"))
+            worker.spawn_worker(PROJECT_ROOT, sid, data.get("transcript_path"), running=True)
             sys.exit(0)
         _, waiting = worker.count_pending(str(ROOT / "pending"))
         print(json.dumps({"decision": "block", "reason": _build_prompt(after_compact, waiting)},
