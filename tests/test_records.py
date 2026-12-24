@@ -466,7 +466,7 @@ class UserDecides(RecordsBase):
         self.decided([{"name": "one"}], [self.LINE])
         listed = self.decide().stdout
         self.assertIn("1. add to AGENTS.md:", listed)
-        self.assertIn("ask yes or no", listed.splitlines()[-1])  # the last thing Claude reads before it goes on
+        self.assertIn("the user's own yes or no", listed.splitlines()[-1])  # the last thing Claude reads
         (self.project / "CLAUDE.md").write_text("# Mine\n", encoding="utf-8")
         self.assertIn("1: done, AGENTS.md", self.decide("--accept", "1").stdout)
         self.assertEqual(agents.read_text(encoding="utf-8"), "# Agents\nRelease only with `make release`.\n")

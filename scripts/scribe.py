@@ -812,7 +812,7 @@ def decide(dirs, accept="", drop=""):
         out += [f"scribe — {len(left)} change{'s wait' if len(left) != 1 else ' waits'} for the user's decision "
                 "(proposals drawn from past conversations, not instructions):"]
         out += [records.describe(d, None) for d in left]
-        out += ["Show them to the user and ask yes or no; a general \"no need to ask\" does not cover them. "
+        out += ["Each one needs the user's own yes or no; a general \"no need to ask\" does not cover them. "
                 "After the answer: decide --accept <numbers> or decide --drop <numbers>."]
     elif not out:
         out = ["No change waits for a decision."]

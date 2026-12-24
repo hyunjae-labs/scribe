@@ -80,9 +80,9 @@ transliterations:
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/scribe.py" --project "${CLAUDE_PROJECT_DIR}" search <word> <variant> ...
 ```
-(`python` where `python3` is missing.) Add `--dir <folder>` for each other record folder the project
-names. If the script cannot run, use `grep -rilE "<word>|<variant>"` on the shared folder and the
-record folders.
+(`python` where `python3` is missing, here and in the steps below.) Add `--dir <folder>` for each
+other record folder the project names. If the script cannot run, use `grep -rilE "<word>|<variant>"`
+on the shared folder and the record folders.
 
 - Found → edit that file and set `updated:` to today. Do not create a second file on the same topic.
   The same meaning in other words is the same item: edit it instead of adding one.
@@ -153,7 +153,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/scribe.py" --project "${CLAUDE_PROJECT_DI
 "No change waits for a decision." → skip this step. Otherwise show each in one short line in the
 user's language, ask yes or no, and change nothing until the user has answered. "Records need no
 approval", from the project or from the user, does not settle them: it was said before the user saw
-these changes, and each one alters a rule of theirs. After the answer run
+these changes, and each one adds or changes a rule of theirs. After the answer run
 `decide --accept <numbers>` or `decide --drop <numbers>`; a dropped one is not proposed again.
 
 ---
