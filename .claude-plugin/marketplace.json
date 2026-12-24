@@ -9,7 +9,7 @@
     {
       "name": "scribe",
       "description": "Keeps what your Claude Code sessions learn, in the background: preferences in the project's memory, lessons in project or shared notes, wrong records corrected; a project map and note titles at session start",
-      "version": "0.9.0",
+      "version": "0.9.1",
       "source": "./",
       "author": {
         "name": "Hyunjae Lim"

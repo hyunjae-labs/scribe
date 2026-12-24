@@ -1,6 +1,6 @@
 # scribe
 
-**Claude Code forgets what it learned when a session ends. scribe makes it write each lesson down where the next session will find it.** Free and open source (MIT); the hooks are plain Python. [한국어 README](README.ko.md)
+**Claude Code forgets what it learned when a session ends. scribe makes it write each lesson down where the next session will find it.** Free and open source (MIT); the hooks are plain Python. [한국어 README](README.ko.md) · [Changelog](CHANGELOG.md)
 
 ```
 /plugin marketplace add hyunjae-labs/scribe
@@ -18,7 +18,7 @@ Coding agents forget what they learned when a session ends, so the same trap cos
 
 Built by Hyunjae Lim ([hyunjae-labs](https://github.com/hyunjae-labs)) in May 2026 and shared on 2026-11-01.
 
-Version **0.9.0** — see [Changes](#changes). How scribe pairs with [lore](https://github.com/hyunjae-labs/lore), and how `supersedes` and `source:` work: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+How scribe pairs with [lore](https://github.com/hyunjae-labs/lore), and how `supersedes` and `source:` work: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ---
 
@@ -215,7 +215,7 @@ scribe/
 ├── scripts/
 │   ├── scribe.py           ← search, garden, lint, verify, pending and decide for the skills and users
 │   ├── extract_worker.py   ← detached worker entrypoint (always exits 0)
-│   └── eval_search.py      ← search benchmark runner (see evals/README.md)
+│   └── eval_search.py      ← search benchmark runner (see evals/search/README.md)
 ├── skills/
 │   ├── scribe-review/
 │   │   ├── SKILL.md
@@ -228,18 +228,17 @@ scribe/
 │       └── SKILL.md
 ├── docs/
 │   └── ARCHITECTURE.md     ← two-layer design with lore, supersedes, source: and verify
-├── evals/
-│   ├── README.md           ← search benchmark: how to run and measured baseline
-│   ├── search_queries.json ← 20 labeled queries for the search benchmark
-│   └── fixture/            ← synthetic project + shared notes used by the benchmark
+├── evals/                  ← what Claude does with the skills: one folder per situation, run.sh, results
+│   └── search/             ← search benchmark: 20 labeled queries on a synthetic project and shared notes
 └── tests/
     ├── test_hooks.py       ← runs the hooks through run-hook.cmd and the scripts (python3 -m unittest)
     ├── test_worker.py      ← extraction worker: cursor, verification, lock, hooks (mock runner)
     └── test_records.py     ← where the worker writes, whose words count, changes that wait (mock runner)
 ```
 
-Search benchmark on a checked-in synthetic fixture (not part of the unit tests):
-`python3 scripts/eval_search.py` — see [`evals/README.md`](evals/README.md).
+What Claude does with the skills is checked by [`evals/`](evals/README.md) (`evals/run.sh`), the ranking of the
+search by a benchmark on a checked-in synthetic fixture: `python3 scripts/eval_search.py`, see
+[`evals/search/`](evals/search/README.md). Neither is part of the unit tests.
 
 Notes may add optional provenance fields to front matter when known: `source`,
 `verified` (`true`/`false`/`yes`/`no` or `YYYY-MM-DD`), `confidence`
@@ -252,56 +251,6 @@ malformed front matter, and `verify` checks `source:` links — a project-relati
 or absolute path with optional `:line`, an `http(s)://` URL (syntax only), or
 `lore://<session_id>/<chunk_id>` against `~/.lore/lore.db` when it exists. Both
 exit 1 when they find a problem.
-
----
-
-## Changes
-
-**0.9.0** — Every lesson goes where it works, and wrong records are corrected.
-- Why: since 0.8.0 the background worker could only write notes. How you want Claude to work was lost or became a note, a wrong note got a paragraph added instead of being corrected, and half of the extraction calls found nothing, because the model answered the conversation instead of the task.
-- The worker picks one place for each lesson: the project's auto memory (only with your own words quoted next to it), a project note, a shared note, or a line in the project's CLAUDE.md, which it only proposes. It corrects records in place and keeps the original in `.scribe/history/`.
-- A line for CLAUDE.md, and any change to a rule that forbids something or to your quoted words, waits for your yes: session start shows it, `scribe.py decide` settles it.
-- What you typed is told apart from notices, scheduled prompts, pasted text and Claude's own words.
-- A conversation is bookmarked from its start, so one that is killed before its tenth turn is found too.
-- Text is not read twice (an old conversation that is resumed, a fork), and a running conversation is read once enough is new.
-- A call to the same model costs about a third less: nothing is written to the prompt cache, and the long default system prompt is left out. Extraction uses `sonnet` instead of `haiku`, which costs more per slice and finds what `haiku` missed: see [What it costs](#what-it-costs).
-- Fixed: one odd answer, one broken transcript or a failing call no longer holds up everything else that waits, and a project folder that cannot be written shows no error at every turn.
-
-**0.8.1** — Automatic notes stay the default; the README now says that the background calls count towards your Claude usage. No code changes.
-
-**0.8.0** — Notes are written in the background.
-- The worker now also decides on its candidates and writes the notes. The conversation is no longer interrupted by a reflect prompt or a pending line; the Stop hook starts the worker every 10 turns instead. See `.scribe/auto_notes.jsonl` for what it did.
-- `SCRIBE_AUTO_NOTES=0` brings back the in-session prompt and the approval before writing.
-- No longer automatic: adding repo tests, fixing skill files and CLAUDE.md pointers. Run `/scribe-review` for those.
-
-**0.7.0** — `/scribe-review` works through the pending candidates.
-- Each candidate from `.scribe/pending/` is merged into an existing note, rewritten as a new one, or dropped, then taken off the list. `scribe.py pending --review [--limit N]` prints them in full with the closest existing notes; `--drop FILE --items 1,3` removes single candidates.
-- The session-start line points to `/scribe-review`, and the reflect prompt mentions waiting candidates.
-
-**0.6.0** — Incremental background extraction worker, `lint` and `verify`, superseded notes hidden.
-- New `PreCompact` and `SessionEnd` hooks spawn `scripts/extract_worker.py` detached (exit 0 at once). A per-session cursor under `.scribe/cursors/` means each run reads only new transcript text turns; tool dumps are skipped. `SCRIBE_WORKER_MODEL` defaults to `haiku`; the child `claude -p` runs with `SCRIBE_WORKER=1`, and every scribe hook exits immediately when that variable is set (no recursion).
-- Candidates are verified deterministically before landing in `.scribe/pending/`: `evidence_quote` must be a literal substring of the transcript slice (normalised whitespace only; fabricated quotes are rejected) and `source:` reuses `scribe.py verify` rules. Active notes are never touched; the cursor advances only after a clean run, so a missing `claude` CLI, timeout, runner error or bad JSON retries next trigger (bad JSON three times for one slice skips it). A stale PID lock is recovered.
-- The child `claude -p` gets no tools, no MCP servers and no user or project settings, since the transcript it reads can hold untrusted text. A login that depends on `settings.json` (`apiKeyHelper`, `env`) therefore does not reach it; set those variables in the shell.
-- `SessionStart` sweeps cursors still behind an existing transcript (crash recovery) and prints one line when pending candidates wait. New `scribe.py pending [--drop FILE | --clear]` lists and clears them. The `Stop` hook is unchanged as the in-session fallback.
-- `scribe.py lint` checks note front matter and `scribe.py verify` checks `source:` links; both exit 1 when they find a problem. Search leaves out notes that another note supersedes (`--include-superseded` shows them) and falls back to a conservative fuzzy match.
-
-**0.5.2** — Moved to github.com/hyunjae-labs/scribe; install with `/plugin marketplace add hyunjae-labs/scribe`. No code changes.
-
-**0.5.1** — The reflect prompt reaches long sessions.
-- Why: every SessionStart reset one turn counter shared by all sessions of a project, and Claude Code runs SessionStart again when it compacts or resumes a conversation. A two-day session whose turns were an hour or two long compacted six times, never counted past 11, and was reviewed once. In a project with several sessions open, a new session reset the others' count, and the prompt came in whichever session ended the tenth turn.
-- Each session now has its own count in `.scribe/turns/`. A new conversation (startup, `/clear`) starts it over, a resume keeps it, and a compaction keeps it and brings the reflect prompt at the next turn end, with a line to read the summary's list of user messages. The old `.scribe/turn_count` is removed at session start.
-
-**0.5.0** — Note triggers removed.
-- Why: in three days of real use they matched about a dozen tool calls and caught one real mistake, an unquoted `echo` of equals signs in zsh that would only have cost a retry. The rest matched text inside scripts, notes and records rather than real commands, and the blocks interrupted work. scribe keeps a feature only if it is useful.
-- The PreToolUse hook now runs on Read only, to log a Read of a note as a use. Session start lists notes newest first again, the reflect prompt no longer lists this session's hits, and `/scribe-garden` no longer proposes promotions.
-- Old `triggers:`, `enforce:` and `fix:` lines in notes are ignored, and an old `.scribe/triggers.json` can be deleted.
-
-**0.4.0** — Three layers on top of the reflect loop.
-- Find: the project map (`.scribe/knowledge/MAP.md`) comes first at session start; `/scribe-search` searches spelling variants together and re-checks status claims.
-- Stop: notes can carry `triggers:`; a PreToolUse hook warns on a matching tool call, or blocks it with the fix (`enforce: block`), and suggests the block when a warning repeats.
-- Measure and tidy: hits logs; notes hit in the last 30 days rise to the top of the session-start list; the reflect prompt lists this session's hits; monthly `/scribe-garden` merges duplicates, re-checks status claims, and proposes notes to prune or promote.
-
-**0.3.0** — First public release: reflect every 10 turns, route findings, list note titles at session start.
 
 ---
 

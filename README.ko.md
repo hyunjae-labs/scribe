@@ -2,7 +2,7 @@
 
 **Claude Code는 세션이 끝나면 배운 것을 잊습니다. scribe는 배운 것을 다음 세션이 찾을 수 있는 곳에 적어 둡니다.** 무료이고 오픈소스(MIT)입니다.
 
-[English README](README.md)
+[English README](README.md) · [변경 기록](CHANGELOG.ko.md)
 
 ```
 /plugin marketplace add hyunjae-labs/scribe
@@ -85,4 +85,4 @@ Claude Code와 Python 3.8 이상(`python3`, Windows는 `python`)입니다. 표�
 ## 더 보기
 
 - 지난 대화 자체를 찾는 도구는 [lore](https://github.com/hyunjae-labs/lore/blob/main/README.ko.md)입니다. scribe는 짧은 규칙을, lore는 그 규칙이 나온 대화를 맡습니다.
-- 설정값, 만들어지는 파일, 버전별 변경 내용은 [영어 README](README.md)에, 설계는 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)(영어)에 있습니다.
+- 설정값과 만들어지는 파일은 [영어 README](README.md)에, 설계는 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)(영어)에 있습니다.
