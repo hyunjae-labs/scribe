@@ -17,9 +17,9 @@ front-loaded every session). Within CATALOG_BUDGET characters the hook puts:
    (a count line says how many). When the list does not fit, descriptions get
    shorter, then the project's titles give way to one pointer line (count +
    where to search);
-3. the changes that wait for the user's decision (each once a day), and with
-   SCRIBE_AUTO_NOTES=0 one line when .scribe/pending/ holds candidate notes from
-   the background worker.
+3. the changes that wait for the user's decision (each once a day), and one line
+   (once a day too) when .scribe/pending/ holds candidate notes that the background
+   worker could not settle; with SCRIBE_AUTO_NOTES=0 when it holds any.
 For crash recovery, a cursor in .scribe/cursors/ still behind an existing
 transcript gets a detached extraction worker spawned; the conversation that
 starts now is bookmarked there, so a later session finds it too.
@@ -37,7 +37,7 @@ import _scribe_records as records
 import _scribe_turns as turns
 import _scribe_worker as worker
 from _scribe_paths import (CATALOG_BUDGET, DIRS, KNOWLEDGE_DIR, LEGACY_TURN_COUNT_FILE, MAP_BUDGET,
-                           PROJECT_ROOT, SHARED_DIR, TURNS_DIR, start_logging)
+                           PENDING_TOLD_FILE, PROJECT_ROOT, SHARED_DIR, TURNS_DIR, start_logging)
 
 try:
     sys.stdout.reconfigure(encoding="utf-8")  # Windows pipes default to the local code page
@@ -152,10 +152,15 @@ def map_section(budget: int) -> str:
     return title + text
 
 
+def is_scripted() -> bool:
+    """A headless run: nobody is there to decide anything."""
+    return os.environ.get("CLAUDE_CODE_ENTRYPOINT", "").startswith("sdk-")
+
+
 def decision_lines() -> str:
     """The changes the background worker may not make without the user, with what to do."""
-    if os.environ.get("CLAUDE_CODE_ENTRYPOINT", "").startswith("sdk-"):
-        return ""  # a scripted run: nobody is there to decide
+    if is_scripted():
+        return ""
     due = records.due_decisions(DIRS.project, time.strftime("%Y-%m-%d"))
     if not due:
         return ""
@@ -170,20 +175,31 @@ def decision_lines() -> str:
         + [records.describe(d) for d in due])
 
 
+def pending_line() -> str:
+    """The candidates that wait for /scribe-review. With the background worker on, these are
+    the ones it gave up on, as it still tries the others; the user hears of them once a day."""
+    if not curator.enabled():
+        _, count = worker.count_pending(os.path.join(DIRS.scribe, "pending"))
+        return (f"({count} pending candidate note{'s' if count != 1 else ''} — /scribe-review turns them into notes "
+                "or drops them)") if count else ""
+    count = 0 if is_scripted() else len(curator.given_up(DIRS.project))
+    told = PENDING_TOLD_FILE.stat().st_mtime if PENDING_TOLD_FILE.exists() else 0
+    if not count or time.localtime(told)[:3] == time.localtime()[:3]:
+        return ""
+    PENDING_TOLD_FILE.touch()
+    return (f"scribe: {count} candidate note{'s' if count != 1 else ''} could not be settled in the background. At the "
+            "end of your first answer, say so in one short line in the user's language and offer /scribe-review, "
+            "which goes through what waits and writes or drops it.")
+
+
 def extra_lines() -> list:
     lines = []
-    try:
-        lines += [text for text in [decision_lines()] if text]
-    except Exception as e:
-        logging.error("session_start: waiting changes not shown: %s", e)
-    try:
-        _, pending_count = worker.count_pending(os.path.join(DIRS.scribe, "pending"))
-        if pending_count and not curator.enabled():  # else the background worker handles them
-            noun = "note" if pending_count == 1 else "notes"
-            lines.append(f"({pending_count} pending candidate {noun} — /scribe-review turns them into notes or drops them)")
-    except Exception:
-        pass
-    return lines
+    for what in (decision_lines, pending_line):
+        try:
+            lines.append(what())
+        except Exception as e:
+            logging.error("session_start: %s: %s", what.__name__, e)
+    return [text for text in lines if text]
 
 
 def main() -> None:

@@ -1292,12 +1292,12 @@ class Curator(WorkerBase):
 
     def test_conversation_stays_quiet_and_the_tenth_turn_starts_the_worker(self):
         write_transcript(self.transcript, [user_event("a turn " + "k" * 3500)] * 2)
-        self.pend({"name": "one", "tries": 3})
+        self.note.unlink()
         shim = make_shim_bin(self.base)
         env = {"SCRIBE_AUTO_NOTES": "1", "LORE_DB": str(self.base / "absent.db")}
         stdin = json.dumps({"session_id": "quiet", "transcript_path": str(self.transcript)})
         proc = run_hook("session-start", self.project, self.shared, stdin=stdin, shim=shim, env_extra=env)
-        self.assertNotIn("pending", proc.stdout)
+        self.assertEqual((proc.returncode, proc.stdout), (0, ""))
         for turn in range(10):
             self.assertNotIn("worker:", (self.scribe / "hook.log").read_text(encoding="utf-8"), turn)
             proc = run_hook("stop", self.project, self.shared, stdin=stdin, shim=shim, env_extra=env)

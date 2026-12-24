@@ -18,6 +18,7 @@ ROOT = Path(DIRS.scribe)
 KNOWLEDGE_DIR = Path(DIRS.knowledge)
 LOG_FILE = ROOT / "hook.log"
 TURNS_DIR = ROOT / "turns"              # one turn-count file per session
+PENDING_TOLD_FILE = ROOT / "pending_told"  # empty; changed when the user last heard of unsettled candidates
 LEGACY_TURN_COUNT_FILE = ROOT / "turn_count"  # the single shared counter until 0.5.0
 
 SHARED_DIR = Path(DIRS.shared)

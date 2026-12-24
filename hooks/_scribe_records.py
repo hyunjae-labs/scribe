@@ -495,7 +495,7 @@ def write_memory(folder, history, name, kind, title, description, body, words):
     never overwrites. Returns its path."""
     stem, description, body = slug(name), one_line(description), str(body or "").strip()
     if len(stem) < 3 or stem == "memory" or not description or not body:  # memory.md may be MEMORY.md
-        raise ValueError("incomplete memory")
+        raise ValueError("a memory needs a name, a description and a body")
     if SECRET.search("\n".join((one_line(title), description, body, words[0]))):
         raise ValueError("looks like it holds a credential")
     index = os.path.join(folder, "MEMORY.md")
@@ -509,7 +509,9 @@ def write_memory(folder, history, name, kind, title, description, body, words):
         stem, scalar(description[:300]), kind if kind in MEMORY_TYPES else "feedback",
         (first.rstrip() + _backing(*words) + "\n" + rest).strip())
     path = os.path.join(folder, stem + ".md")
-    with open(path, "x", encoding="utf-8") as f:  # FileExistsError is an OSError: refused
+    if os.path.exists(path):
+        raise ValueError("a memory named %s exists" % stem)
+    with open(path, "x", encoding="utf-8") as f:
         f.write(text)
     if _index_row(before, stem + ".md"):
         return path

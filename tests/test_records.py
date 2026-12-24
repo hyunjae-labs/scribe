@@ -426,6 +426,116 @@ class Routing(RecordsBase):
         self.assertEqual(self.prompt.count("The release script needs --slow."), 1)  # a copy is not sent twice
 
 
+class RefusedAnswer(RecordsBase):
+    """A candidate whose answer was refused is settled by the next one, or the user hears of it."""
+
+    FACT = {"name": "one", "description": "answer first line"}  # close to the memory short-answers
+    DROP = {"items": [1], "action": "drop"}
+
+    def under(self, number=1):
+        """What the last prompt says under a candidate."""
+        rest = self.prompts[0][0].partition("\n%d. {" % number)[2].partition("\n\n")[0]
+        return rest.partition("\n%d. {" % (number + 1))[0] + "\n"
+
+    def test_a_memory_is_there_to_compare_with_unless_the_user_said_it(self):
+        self.memory()
+        self.pend(self.FACT, dict(Routing.WISH, description="answer first line"))
+        self.curate([dict(self.DROP, items=[1, 2])])
+        self.assertIn("close records: none\n   only to compare with: memory/short-answers\n", self.under(1))
+        self.assertIn("close records: memory/short-answers\n", self.under(2))
+        self.assertNotIn("compare", self.under(2))
+        self.assertIn("Put the answer in the first line.", self.prompts[0][0])  # there is something to compare with
+
+    def test_the_next_prompt_says_what_was_refused_and_why(self):
+        self.memory()
+        (self.scribe / "knowledge").mkdir(parents=True)
+        (self.scribe / "knowledge" / "taken.md").write_text("mine", encoding="utf-8")
+        new = {"action": "new", "scope": "project", "name": "Taken", "type": "pitfall", "description": "d", "body": "b"}
+        wish = dict(Routing.WISH, description="answer first line")
+        for cand, answer, refused in (
+                (self.FACT, {"action": "edit", "record": "memory/short-answers", "add": "More."},
+                 "edit memory/short-answers: memory needs the user's own words"),
+                (self.FACT, new, "new project/taken: a note named taken exists"),
+                (wish, dict(new, scope="memory", name="short-answers"),
+                 "new memory/short-answers: a memory named short-answers exists"),
+                (self.FACT, {"action": "edit", "record": "project/unknown", "add": "More."},
+                 "edit project/unknown: a record that was not shown"),
+                (self.FACT, {"action": "ask", "record": "memory/unknown", "add": "More."},
+                 "ask memory/unknown: memory needs the user's own words"),  # what still holds once it is shown
+                (wish, {"action": "edit", "record": "memory/short-answers", "edits": [{"old": "no such text", "new": "x"}]},
+                 "edit memory/short-answers: the text to replace occurs 0 times"),
+                (self.FACT, {"action": "claude_md", "line": "x" * 400}, "claude_md: not one line of at most 300"),
+                (self.FACT, {"action": "claude_md", "line": "API_KEY=abcdef123456"}, "claude_md: looks like it holds a credential"),
+                (self.FACT, {"action": ["edit"], "record": {"a": 1}}, "unknown action")):
+            self.pend(cand)
+            self.curate([dict(answer, items=[1])])
+            self.assertNotIn("refused", self.under())
+            self.curate([])  # no answer at all is no reason to forget the first one
+            self.curate([self.DROP])
+            self.assertIn(refused, self.under())
+            self.assertEqual(self.left(), [])
+
+    def test_every_refusal_stays_on_the_list(self):
+        self.pend({"name": "one", "refused": "of a shape nobody writes"})
+        for name in ("no-such-note", "nor-this-one"):
+            self.curate([{"items": [1], "action": "edit", "record": "shared/" + name, "add": "x"}])
+        self.curate([self.DROP])
+        for name in ("no-such-note", "nor-this-one"):
+            self.assertIn("edit shared/%s:" % name, self.under())
+
+    def test_the_record_an_answer_was_about_is_shown_next_time(self):
+        self.memory()
+        (self.shared / "rollback.md").write_text("---\nname: rollback\ndescription: undo a release\n---\n\nUse the tag.\n",
+                                                 encoding="utf-8")
+        edit = {"items": [1], "action": "edit", "record": "memory/short-answers", "add": "One line is enough."}
+        new = {"items": [1], "action": "new", "scope": "project", "name": "rollback", "type": "pitfall",
+               "description": "d", "body": "b"}
+        for cand, answer, ref in ((Routing.WISH, edit, "memory/short-answers"),  # known from the memory index
+                                  ({"name": "one"}, new, "shared/rollback")):
+            self.pend(cand)
+            self.assertEqual(sum(self.curate([answer]).values()), 0)
+            self.assertNotIn("\n## %s\n" % ref, self.prompts[0][0])
+            self.assertEqual(self.curate([dict(edit, record=ref)])["edit"], 1)
+            self.assertIn("close records: shared/deploy-steps, %s\n" % ref, self.under())
+            self.assertIn("\n## %s\n" % ref, self.prompts[0][0])
+
+    def test_only_a_candidate_the_worker_gave_up_on_shows_at_session_start(self):
+        shim = base.make_shim_bin(self.base)  # no claude there
+
+        def shown(**env):
+            proc = base.run_hook("session-start", self.project, self.shared, shim=shim,
+                                 env_extra=dict({"SCRIBE_AUTO_NOTES": "1"}, **env), stdin='{"session_id": "s"}')
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            return proc.stdout and json.loads(proc.stdout)["hookSpecificOutput"]["additionalContext"]
+
+        self.note.unlink()  # no list of titles
+        self.pend({"name": "one"}, {"name": "two", "tries": 2})
+        self.assertEqual(shown(), "")  # the worker, which this starts, still has them
+        self.assertIn("runner failed", base.wait_for_log(self.scribe / "hook.log", "runner failed"))
+        self.assertTrue(base.wait_lock_gone(self.scribe / "worker.lock"))
+
+        self.pend({"name": "one"})
+        for _ in range(3):
+            self.curate([{"items": [1], "action": "edit", "record": "shared/no-such-note", "add": "x"}])
+        self.assertEqual(shown(CLAUDE_CODE_ENTRYPOINT="sdk-cli"), "")  # nobody to tell
+        text = shown()
+        self.assertEqual(text.count("\n"), 0)
+        self.assertIn("scribe: 1 candidate note could not be settled", text)
+        self.assertIn("/scribe-review", text)
+        self.assertEqual(shown(), "")  # once a day
+        review = subprocess.run([sys.executable, str(base.SCRIPTS / "scribe.py"), "--project", str(self.project),
+                                 "pending", "--review"], capture_output=True, text=True, check=True).stdout
+        self.assertEqual(review.count("edit shared/no-such-note: a record that was not shown"), 3)
+
+        yesterday = time.time() - 86400
+        os.utime(self.scribe / "pending_told", (yesterday, yesterday))
+        self.assertIn("scribe: 1 candidate note", shown())
+        (self.scribe / "pending_told").unlink()
+        pending = self.scribe / "pending" / "a.json"
+        pending.write_text(pending.read_text(encoding="utf-8").replace(self.transcript.name, "gone.jsonl"), encoding="utf-8")
+        self.assertEqual(shown(), "")  # came along with a repository
+
+
 class UserDecides(RecordsBase):
     LINE = {"items": [1], "action": "claude_md", "line": "Release only with `make release`.", "reason": "missed twice"}
     RULE = {"items": [1], "action": "edit", "record": "shared/deploy-steps", "reason": "Friday is fine now",

@@ -530,6 +530,19 @@ def similar_notes(cands, notes, top=3):
     return out
 
 
+def refusals(cand):
+    """The answers on a candidate that the background worker did not carry out, as
+    {"action", "record", "why"}."""
+    tried = cand.get("refused")
+    return [r for r in (tried if isinstance(tried, list) else []) if isinstance(r, dict)]
+
+
+def refusal_text(refusal):
+    """One in words, such as: edit memory/x: memory needs the user's own words."""
+    answer = " ".join(str(refusal[k]) for k in ("action", "record") if refusal.get(k))
+    return f"{answer}: {refusal.get('why')}"
+
+
 def pending_review(dirs, limit=10):
     """Up to ``limit`` pending candidates in full, numbered within their file (the
     numbers `--drop FILE --items` takes), each with the notes closest to it."""
@@ -563,6 +576,7 @@ def pending_review(dirs, limit=10):
                 out.append(f"   {label}: {value}")
         if not cand.get("evidence_verified"):
             out.append("   evidence: none found in the transcript")
+        out += [f"   refused in the background: {refusal_text(r)}" for r in refusals(cand)]
         for n in notes:
             out.append(f"   close note: {n['path']} — {n['desc'][:160]}")
     return "\n".join(out)
