@@ -210,7 +210,7 @@ The natural upgrade path for a multi-user service keeps the same contract and
 changes only the trigger and the gate:
 
 1. **Event-driven extraction** — done locally by the background worker
-   (PreCompact, SessionEnd, SessionStart crash recovery); a service would run
+   (Stop every 10 turns, PreCompact, SessionEnd, SessionStart crash recovery); a service would run
    the same cursor + runner on session end or an idle timeout.
 2. **Deterministic evidence check** — done locally in the worker
    (`evidence_quote` literal check + `source:` verify); a service would add

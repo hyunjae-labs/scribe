@@ -8,11 +8,11 @@
 /reload-plugins
 ```
 
-I built it in May 2026 for my own Claude Code work and used it for five months before sharing it (216 notes across my projects so far). If scribe saves you one repeated mistake, a star says it was worth sharing.
+I built it in May 2026 for my own Claude Code work and used it for five months before sharing it.
 
 ---
 
-**Agentic Skill Improve Loop** — a Claude Code plugin that goes back over each conversation in the background and puts every lesson in the one place where it works: the project's Memory, a project note, a shared note read in every project, or one line in the project's CLAUDE.md (that one asks you first). At session start it shows the project map and lists the notes' titles, so Claude knows what exists.
+A Claude Code plugin that goes back over each conversation in the background and puts every lesson in the one place where it works: the project's Memory, a project note, a shared note read in every project, or one line in the project's CLAUDE.md (that one asks you first). At session start it shows the project map and lists the notes' titles, so Claude knows what exists.
 
 Coding agents forget what they learned when a session ends, so the same trap costs you twice. scribe reads what is new while you work, when a conversation is compacted and when it ends, and writes down what the next session would otherwise get wrong. When a record turns out wrong or outdated, it is corrected, not appended to. For a mistake that comes back although it was written down, ask for `/scribe-review`: it can add a failing test, because a test stops a repeat and a note does not.
 
@@ -24,9 +24,9 @@ How scribe pairs with [lore](https://github.com/hyunjae-labs/lore), and how `sup
 
 ## What it does
 
-![Lessons are picked from the conversation, put in one of four places, and used by the next session](docs/how-en.png)
+<img src="docs/architecture-en.png" width="520" alt="hooks start a detached worker; claude -p extracts candidates, Python checks the quotes, a second claude -p compares them with the records, and Python writes the files">
 
-Five hooks and three skills, in three layers.
+Five hooks and three skills, in three layers. The two model calls get no tools and answer in JSON only; plain Python checks the answer and writes the files, because a transcript also holds text that nobody should trust, such as web pages.
 
 **Find what is known**
 
@@ -167,7 +167,7 @@ Up to 0.9.0 this page gave three lines starting with `.scribe/`; with those, git
 
 `SCRIBE_MAP_BUDGET` (default `1500`) — most characters of the project map (at most half of the catalog budget).
 
-`SCRIBE_WORKER_MODEL` (default `sonnet`) — model that extracts the candidates. `haiku` costs about a fifteenth, but see [What it costs](#what-it-costs).
+`SCRIBE_WORKER_MODEL` (default `sonnet`) — model that extracts the candidates. `haiku` costs about a thirteenth, but see [What it costs](#what-it-costs).
 
 `SCRIBE_CURATOR_MODEL` (default `sonnet`) — model that decides where each candidate goes.
 
