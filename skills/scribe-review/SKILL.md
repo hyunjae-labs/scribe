@@ -6,10 +6,11 @@ description: >-
   project's CLAUDE.md, a repo test, or a fix to a skill file. Also turns the candidate notes waiting in
   .scribe/pending/ into notes or drops them, and settles the changes that wait for the user's decision. A
   background worker already records ordinary lessons, so use this only when the user asks to record or review
-  something or to clear what waits in scribe, or when a [SCRIBE] prompt or the session-start list asks for it
-  (SCRIBE_AUTO_NOTES=0). When the user does ask, read it before you write the record yourself, also in a
-  project with its own record folders. "record this decision", "save this lesson", "what is waiting in
-  scribe", "이건 기록해 둬", "노트로 남겨 줘", "이번 세션에서 배운 거 적어 둬", "scribe 대기 목록 보여 줘".
+  something, to merge notes or to clear what waits in scribe, or when a [SCRIBE] prompt or the session-start
+  list asks for it (SCRIBE_AUTO_NOTES=0). When the user does ask, read it before you write or delete a record
+  yourself, also in a project with its own record folders. "record this decision", "save this lesson", "merge
+  these two notes", "what is waiting in scribe", "이건 기록해 둬", "노트로 남겨 줘", "이번 세션에서 배운 거 적어 둬",
+  "노트 두 개 합쳐 줘", "scribe 대기 목록 보여 줘".
 allowed-tools:
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/scribe.py" *)
 ---
@@ -87,6 +88,10 @@ on the shared folder and the record folders.
 - Found → edit that file and set `updated:` to today. Do not create a second file on the same topic.
   The same meaning in other words is the same item: edit it instead of adding one.
 - Rules with a different condition, scope or exception are different rules. Do not merge them.
+- Two notes say the same → keep the clearer name and combine the facts, with every `**Source:**` line.
+  Grep for the other name and fix the links to it (`MAP.md`, CLAUDE.md, AGENTS.md, other notes), then
+  delete that file. When `git log --oneline -- <file>` prints nothing, it was never committed and
+  nothing brings it back: ask before you delete it, even if records need no approval.
 - When a decision changed, replace the old text with what holds now; leave no history of the change.
 - When a finding contradicts a record, decide: facts by the code and settings, how to work by the
   user's latest instruction. If neither settles it, leave the record as it is and say so in one line

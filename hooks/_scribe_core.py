@@ -1,20 +1,13 @@
-"""Core shared by the hooks and scripts/scribe.py: where things live, reading
-notes, and the hits logs.
-
-Import-light on purpose (no pathlib, no logging): the PreToolUse hook imports
-it on every Read.
-"""
+"""Core shared by the hooks and scripts/scribe.py: where things live, and reading
+notes."""
 import json
 import os
 import re
 import sys
-import time
 
 SKIP = {"INDEX.MD", "LOG.MD", "MAP.MD"}
 FOLDED = (">", ">-", ">+", "|", "|-", "|+")
 MAP_FILES = (".scribe/knowledge/MAP.md", ".scribe/MAP.md")
-GARDEN_EVERY = 31               # days between /scribe-garden runs before a reminder shows
-LOG_TAIL = 1_000_000            # bytes read from the end of a big hits log
 
 
 class Dirs:
@@ -33,14 +26,6 @@ class Dirs:
 
     def folder(self, scope):
         return self.shared if scope == "shared" else self.knowledge
-
-    def hits_file(self, scope):
-        return (os.path.join(self.shared, ".hits.jsonl") if scope == "shared"
-                else os.path.join(self.scribe, "hits.jsonl"))
-
-    def garden_stamp(self, scope):
-        return (os.path.join(self.shared, ".garden_last") if scope == "shared"
-                else os.path.join(self.scribe, "garden_last"))
 
     def label(self, path):
         """A short way to show a path: project-relative, ~/..., or as is."""
@@ -207,94 +192,3 @@ def superseded_slugs(notes):
                 hidden.add(j)
                 stack.append(j)
     return {notes[i]["stem"] for i in hidden}
-
-
-# ---------------------------------------------------------------- hits
-
-def now_iso(seconds_ago=0):
-    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - seconds_ago))
-
-
-def days_since(iso):
-    import calendar  # only the session-start and garden paths need it
-    try:
-        then = calendar.timegm(time.strptime(iso, "%Y-%m-%dT%H:%M:%SZ"))
-    except (TypeError, ValueError):
-        return None
-    return (time.time() - then) / 86400
-
-
-def ensure_log(dirs, scope):
-    """Start a hits log with a `start` line, so /scribe-garden knows since when
-    the Reads of a note were counted."""
-    path = dirs.hits_file(scope)
-    if os.path.exists(path):
-        return
-    try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "a", encoding="utf-8") as f:
-            f.write(json.dumps({"t": now_iso(), "kind": "start"}) + "\n")
-    except OSError:
-        pass
-
-
-def append_hit(dirs, scope, event):
-    ensure_log(dirs, scope)
-    try:
-        with open(dirs.hits_file(scope), "a", encoding="utf-8") as f:
-            f.write(json.dumps(dict({"t": now_iso()}, **event), ensure_ascii=False) + "\n")
-    except OSError:
-        pass
-
-
-def read_hits(dirs, scope):
-    """Events of one hits log, oldest first (only the last LOG_TAIL bytes)."""
-    path = dirs.hits_file(scope)
-    try:
-        with open(path, "rb") as f:
-            size = f.seek(0, 2)
-            f.seek(max(0, size - LOG_TAIL))
-            data = f.read().decode("utf-8", "replace")
-    except OSError:
-        return []
-    lines = data.splitlines()
-    if size > LOG_TAIL and lines:
-        lines = lines[1:]  # the first line is cut
-    events = []
-    for line in lines:
-        try:
-            e = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(e, dict):
-            events.append(e)
-    return events
-
-
-def count(events, kinds=("read",), days=None):
-    """{stem: number of events} of these kinds (by default a Read of the note),
-    within `days`."""
-    since = now_iso(days * 86400) if days is not None else ""
-    out = {}
-    for e in events:
-        if e.get("kind") in kinds and str(e.get("t", "")) >= since:
-            out[e.get("note")] = out.get(e.get("note"), 0) + 1
-    return out
-
-
-def garden_due(dirs, has_notes):
-    """Days since /scribe-garden last ran — or since hits logging began, when
-    it never ran — once that reaches GARDEN_EVERY; else None."""
-    worst = None
-    for scope in ("shared", "project"):
-        if not has_notes.get(scope):
-            continue
-        try:
-            with open(dirs.garden_stamp(scope), encoding="utf-8") as f:
-                since = days_since(f.read().strip())
-        except OSError:
-            events = read_hits(dirs, scope)[:1]
-            since = days_since(events[0].get("t")) if events else None
-        if since is not None and since >= GARDEN_EVERY and (worst is None or since > worst):
-            worst = since
-    return int(worst) if worst is not None else None

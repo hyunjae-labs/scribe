@@ -1,26 +1,23 @@
-"""scribe command line, used by the /scribe-search, /scribe-review and /scribe-garden skills.
+"""scribe command line, used by the /scribe-search and /scribe-review skills.
 
   python3 scripts/scribe.py search [--top 3] [--include-superseded] [--dir DIR]... TERM [TERM...]
-  python3 scripts/scribe.py garden [--days 60] [--stale 30] [--status-words RE]
-  python3 scripts/scribe.py garden --done
   python3 scripts/scribe.py lint
   python3 scripts/scribe.py verify
   python3 scripts/scribe.py pending [--review [--limit N] | --drop FILE [--items 1,3] | --clear]
   python3 scripts/scribe.py decide [--accept 1,2 | --drop 3]
 
 The project is --project, else CLAUDE_PROJECT_DIR, else the current directory;
-shared notes are SCRIBE_SHARED_DIR, else ~/.claude/scribe/shared. Search, garden,
-lint, verify and pending only read, except `garden --done`, which records the
-date of the run and drops hit lines older than a year, and `pending --drop <file>`
-(whole, or only `--items`) or `pending --clear`, which remove pending candidates. `decide` lists the
-changes the background worker may not make alone (a line for CLAUDE.md, a change to a rule or to the
-user's own words); `--accept` carries them out after the user said yes, `--drop` declines them for good.
-Search leaves out
-notes another note supersedes unless --include-superseded is given. `lint` exits 1
-when a note has a schema problem; `verify` exits 1 when a checkable `source:` is
-broken or missing. `pending` lists candidate notes the background extraction
-worker verified into .scribe/pending/ for review; `--review` prints them in full,
-each with the existing notes closest to it.
+shared notes are SCRIBE_SHARED_DIR, else ~/.claude/scribe/shared. Search, lint,
+verify and pending only read, except `pending --drop <file>` (whole, or only
+`--items`) and `pending --clear`, which remove pending candidates. `decide` lists
+the changes the background worker may not make alone (a line for CLAUDE.md, a
+change to a rule or to the user's own words); `--accept` carries them out after the
+user said yes, `--drop` declines them for good. Search leaves out notes another
+note supersedes unless --include-superseded is given. `lint` exits 1 when a note
+has a schema problem; `verify` exits 1 when a checkable `source:` is broken or
+missing. `pending` lists candidate notes the background extraction worker verified
+into .scribe/pending/ for review; `--review` prints them in full, each with the
+existing notes closest to it.
 """
 import argparse
 import datetime
@@ -38,8 +35,6 @@ from pathlib import Path
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir, "hooks"))
 import _scribe_core as core  # noqa: E402
 
-STATUS = (r"\b(fixed|works?|working|broken|not yet|no longer|still|deprecated|TODO|currently|"
-          r"as of|latest|v\d+\.\d+(?:\.\d+)?|\d+\.\d+\.\d+)\b")
 STOP = {"the", "and", "for", "with", "that", "this", "when", "from", "not", "are", "its", "into",
         "only", "then", "than", "you", "your", "one", "all", "but", "use", "via", "out", "has"}
 
@@ -257,139 +252,7 @@ def _fuzzy_vocab(term, vocab):
     return hits
 
 
-# ---------------------------------------------------------------- garden
-
-def words(text):
-    """Words worth comparing: Latin ones of 3+ letters (not stop words), and words
-    of 2+ letters in other scripts, where words are shorter."""
-    return {w for w in re.findall(r"[^\W_]+", unicodedata.normalize("NFC", text).lower())
-            if (len(w) >= 3 and w not in STOP) or (len(w) >= 2 and not w.isascii())}
-
-
-def jaccard(a, b):
-    return len(a & b) / len(a | b) if a and b else 0.0
-
-
-def duplicates(notes):
-    pairs = []
-    for i, a in enumerate(notes):
-        for b in notes[i + 1:]:
-            why = []
-            na, nb =words(a["stem"].replace("-", " ").replace("_", " ")), \
-                words(b["stem"].replace("-", " ").replace("_", " "))
-            if len(na & nb) >= 2 and jaccard(na, nb) >= 0.5:
-                why.append(f"names share {', '.join(sorted(na & nb))}")
-            da, db = words(a["desc"]), words(b["desc"])
-            if len(da & db) >= 4 and jaccard(da, db) >= 0.3:
-                why.append(f"descriptions overlap {jaccard(da, db):.0%}")
-            if why:
-                pairs.append((len(why), a, b, why))
-    pairs.sort(key=lambda p: -p[0])
-    return pairs
-
-
-def map_report(dirs, notes):
-    project = [n for n in notes if n["scope"] == "project"]
-    found = core.read_map(dirs.project)
-    if not found:
-        return [f"- No project map. {len(project)} project notes; draft `.scribe/knowledge/MAP.md` "
-                "from the scribe-review template."] if project else []
-    rel, text = found
-    stems = {n["stem"] for n in notes} | {n["name"] for n in notes}
-    out, named = [], set()
-    for line in text.splitlines():
-        if "→" not in line:
-            continue
-        tail = line.rsplit("→", 1)[1]  # situation → search words → note
-        named |= {n["stem"] for n in notes if n["stem"] in tail or n["name"] in tail}
-        for ref in re.findall(r"[A-Za-z0-9][\w.]*[-_][\w.\-]*", tail):
-            if ref not in stems:
-                out.append(f"- `{rel}` names `{ref}`, which is not a note.")
-    missing = [n["stem"] for n in project if n["stem"] not in named]
-    if missing:
-        out.append(f"- Not on the map: {', '.join(missing[:20])}" + (" …" if len(missing) > 20 else ""))
-    return out
-
-
-def garden(dirs, days, stale, status_words=""):
-    notes = load(dirs)
-    status = re.compile(STATUS + (f"|{status_words}" if status_words else ""), re.I)
-    by_scope = {s: core.read_hits(dirs, s) for s in ("shared", "project")}
-    used = {s: core.count(e, days=days) for s, e in by_scope.items()}
-    started = {s: next((e.get("t") for e in by_scope[s] if e.get("t")), None) for s in by_scope}
-    stale_before = core.now_iso(stale * 86400)[:10]
-    old_before = core.now_iso(days * 86400)[:10]
-    out = [f"# scribe garden — {core.now_iso()[:10]}",
-           f"Notes: shared {sum(n['scope'] == 'shared' for n in notes)} (`{dirs.label(dirs.shared)}`), "
-           f"project {sum(n['scope'] == 'project' for n in notes)} (`.scribe/knowledge`)."]
-
-    out.append("\n## 1. Possible duplicates (merge?)")
-    pairs = duplicates(notes)
-    out += [f"- {a['scope']}/{a['stem']} ↔ {b['scope']}/{b['stem']}: {'; '.join(why)}"
-            for _, a, b, why in pairs[:15]] or ["- none found"]
-
-    out.append(f"\n## 2. Status claims to re-check (notes not updated since {stale_before})")
-    claims = []
-    for n in notes:
-        if n["updated"] and n["updated"] >= stale_before:
-            continue
-        lines = [line.strip() for line in [n["desc"]] + n["lines"] if status.search(line)]
-        for line in lines[:3]:
-            claims.append(f"- {n['scope']}/{n['stem']} ({n['updated'] or 'no date'}): "
-                          f"{line[:140]}{'…' if len(line) > 140 else ''}")
-    out += claims[:40] or ["- none"]
-    if len(claims) > 40:
-        out.append(f"- … {len(claims) - 40} more lines")
-
-    out.append(f"\n## 3. Prune candidates (not opened or updated in {days} days)")
-    for scope in ("shared", "project"):
-        since = core.days_since(started[scope]) if started[scope] else None
-        if since is None or since < days:
-            ready = core.now_iso(-(days - (since or 0)) * 86400)[:10]
-            out.append(f"- {scope}: not judged yet; Reads are logged since "
-                       f"{(started[scope] or core.now_iso())[:10]}, enough from {ready}.")
-            continue
-        cands = [n for n in notes if n["scope"] == scope and not used[scope].get(n["stem"])
-                 and (not n["updated"] or n["updated"] < old_before)]
-        out += [f"- {scope}/{n['stem']} (updated {n['updated'] or '?'})" for n in cands] \
-            or [f"- {scope}: none"]
-
-    out.append("\n## 4. Project map")
-    out += map_report(dirs, notes) or ["- fine"]
-    return "\n".join(out)
-
-
-def _keep(line, first, cut):
-    """Keep the log's `start` line and every event from the last year."""
-    try:
-        e = json.loads(line)
-    except ValueError:
-        return False
-    return isinstance(e, dict) and ((first and e.get("kind") == "start") or str(e.get("t")) >= cut)
-
-
-def garden_done(dirs):
-    cut = core.now_iso(365 * 86400)
-    dropped = 0
-    for scope in ("shared", "project"):
-        folder = dirs.shared if scope == "shared" else dirs.scribe
-        if not os.path.isdir(folder):
-            continue
-        with open(dirs.garden_stamp(scope), "w", encoding="utf-8") as f:
-            f.write(core.now_iso() + "\n")
-        path = dirs.hits_file(scope)
-        try:
-            with open(path, encoding="utf-8") as f:
-                lines = f.readlines()
-        except OSError:
-            continue
-        keep = [line for i, line in enumerate(lines) if _keep(line, i == 0, cut)]
-        if len(keep) < len(lines):
-            dropped += len(lines) - len(keep)
-            with open(path, "w", encoding="utf-8") as f:
-                f.writelines(keep)
-    return f"Recorded the garden run ({core.now_iso()[:10]}); dropped {dropped} hit lines older than a year."
-
+# ---------------------------------------------------------------- lint
 
 def _frontmatter_problems(text):
     """Malformed front matter that core.parse would silently skip."""
@@ -633,6 +496,13 @@ def _pending_names(folder):
         return []
 
 
+def words(text):
+    """Words worth comparing: Latin ones of 3+ letters (not stop words), and words
+    of 2+ letters in other scripts, where words are shorter."""
+    return {w for w in re.findall(r"[^\W_]+", unicodedata.normalize("NFC", text).lower())
+            if (len(w) >= 3 and w not in STOP) or (len(w) >= 2 and not w.isascii())}
+
+
 def similar_notes(cands, notes, top=3):
     """For each candidate, the notes closest to it: words shared between names and
     descriptions, rare words counting more (a name word twice). At least two
@@ -834,14 +704,6 @@ def main(argv=None):
     s.add_argument("--dir", action="append", default=[], help="another record folder (recursive)")
     s.add_argument("--include-superseded", action="store_true",
                    help="also search notes another note supersedes (history)")
-    g = sub.add_parser("garden", help="monthly report: duplicates, status claims, prune, project map")
-    g.add_argument("--days", type=int, default=60,
-                   help="prune candidates: not opened or updated in this many days (default 60)")
-    g.add_argument("--stale", type=int, default=30,
-                   help="re-check status claims of notes not updated in this many days (default 30)")
-    g.add_argument("--status-words", default="",
-                   help="regex of more status words, e.g. in the language the notes are written in")
-    g.add_argument("--done", action="store_true", help="record the run and trim old hit lines")
     sub.add_parser("lint", help="check front matter and the optional provenance fields")
     sub.add_parser("verify", help="check source: links: a file must exist, lore:// is looked up if lore's index is on "
                                   "this computer, a URL is checked only by its form")
@@ -884,12 +746,8 @@ def main(argv=None):
             sys.exit(1)
     elif args.cmd == "pending" and args.review:
         print(pending_review(dirs, args.limit))
-    elif args.cmd == "pending":
-        print(pending(dirs, drop=args.drop or None, clear=args.clear))
-    elif args.done:
-        print(garden_done(dirs))
     else:
-        print(garden(dirs, args.days, args.stale, args.status_words))
+        print(pending(dirs, drop=args.drop or None, clear=args.clear))
 
 
 if __name__ == "__main__":

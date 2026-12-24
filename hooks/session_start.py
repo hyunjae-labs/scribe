@@ -17,13 +17,12 @@ front-loaded every session). Within CATALOG_BUDGET characters the hook puts:
    (a count line says how many). When the list does not fit, descriptions get
    shorter, then the project's titles give way to one pointer line (count +
    where to search);
-3. a line when /scribe-garden is due, the changes that wait for the user's
-   decision (each once a day), and with SCRIBE_AUTO_NOTES=0 one line when
-   .scribe/pending/ holds candidate notes from the background worker.
-It also starts the hits logs, so /scribe-garden knows since when Reads of notes
-were counted. For crash recovery, a cursor in .scribe/cursors/ still behind an
-existing transcript gets a detached extraction worker spawned; the conversation
-that starts now is bookmarked there, so a later session finds it too.
+3. the changes that wait for the user's decision (each once a day), and with
+   SCRIBE_AUTO_NOTES=0 one line when .scribe/pending/ holds candidate notes from
+   the background worker.
+For crash recovery, a cursor in .scribe/cursors/ still behind an existing
+transcript gets a detached extraction worker spawned; the conversation that
+starts now is bookmarked there, so a later session finds it too.
 """
 import json
 import logging
@@ -171,16 +170,12 @@ def decision_lines() -> str:
         + [records.describe(d) for d in due])
 
 
-def extra_lines(has_notes: dict) -> list:
+def extra_lines() -> list:
     lines = []
     try:
         lines += [text for text in [decision_lines()] if text]
     except Exception as e:
         logging.error("session_start: waiting changes not shown: %s", e)
-    due = core.garden_due(DIRS, has_notes)
-    if due is not None:
-        lines.append(f"scribe: notes not gardened for {due} days. /scribe-garden merges duplicates, "
-                     "re-checks status claims, and proposes notes to prune.")
     try:
         _, pending_count = worker.count_pending(os.path.join(DIRS.scribe, "pending"))
         if pending_count and not curator.enabled():  # else the background worker handles them
@@ -220,8 +215,6 @@ def main() -> None:
         logging.error("session_start: worker sweep failed: %s", e)
 
     try:
-        for scope in ("shared", "project"):
-            core.ensure_log(DIRS, scope)
         shared = read_notes(SHARED_DIR)
         project = read_notes(KNOWLEDGE_DIR)
         superseded = core.superseded_slugs(shared + project)
@@ -229,7 +222,7 @@ def main() -> None:
         shared = [n for n in shared if n["stem"] not in superseded]
         project = [n for n in project if n["stem"] not in superseded]
         map_text = map_section(min(MAP_BUDGET, CATALOG_BUDGET // 2))
-        extras = extra_lines({"shared": bool(shared), "project": bool(project)})
+        extras = extra_lines()
         used = sum(len(p) + 2 for p in [map_text] + extras if p)
         catalog, level = build_catalog(shared, project, CATALOG_BUDGET - used, hidden)
         text = "\n\n".join(p for p in [map_text, catalog] + extras if p)

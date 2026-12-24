@@ -282,21 +282,11 @@ class WorkerCursorAndTurns(WorkerBase):
         env = {"SCRIBE_WORKER": "1"}
         payload = json.dumps({"session_id": "g-2", "source": "startup",
                               "transcript_path": str(self.transcript)})
-        for hook in ("session-start", "stop", "pre-tool-use", "pre-compact", "session-end"):
+        for hook in ("session-start", "stop", "pre-compact", "session-end"):
             proc = run_hook(hook, self.project, self.shared, stdin=payload, env_extra=env, shim=shim)
             self.assertEqual(proc.returncode, 0, hook)
             self.assertEqual(proc.stdout, "", hook)
-
-        self.shared.mkdir(parents=True, exist_ok=True)
-        note_path = self.shared / "note.md"
-        note_path.write_text("---\nname: note\n---\nBody\n", encoding="utf-8")
-        proc = run_hook("pre-tool-use", self.project, self.shared,
-                        stdin=json.dumps({"session_id": "g-2", "tool_name": "Read",
-                                          "tool_input": {"file_path": str(note_path)}}),
-                        env_extra=env, shim=shim)
-        self.assertEqual((proc.returncode, proc.stdout), (0, ""))
         self.assertFalse(self.scribe.exists())
-        self.assertFalse((self.shared / ".hits.jsonl").exists())
 
         proc = subprocess.run([sys.executable, str(SCRIPTS / "extract_worker.py"),
                                "--project", str(self.project), "--session", "g-3",
@@ -1327,7 +1317,7 @@ class HookLaunchers(WorkerBase):
             self.assertIn("run-hook.cmd", entry["command"])
             self.assertTrue(entry["command"].endswith(script))
             self.assertLessEqual(entry["timeout"], 10)
-        for event in ("SessionStart", "PreToolUse", "Stop"):
+        for event in ("SessionStart", "Stop"):
             self.assertIn(event, hooks)
 
     def test_pre_compact_and_session_end_spawn_detached_worker(self):

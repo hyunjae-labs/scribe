@@ -4,7 +4,7 @@ Resolves project root from CLAUDE_PROJECT_DIR (Claude Code hook env),
 falling back to current working directory. Per-project artifacts live
 under <project_root>/.scribe/. Shared notes, read in every project, live
 in SCRIBE_SHARED_DIR (default ~/.claude/scribe/shared). The rules themselves
-are in _scribe_core.Dirs, which the import-light PreToolUse hook uses directly.
+are in _scribe_core.Dirs, which scripts/scribe.py uses too.
 """
 import logging
 import os
