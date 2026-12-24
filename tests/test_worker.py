@@ -282,7 +282,7 @@ class WorkerCursorAndTurns(WorkerBase):
         env = {"SCRIBE_WORKER": "1"}
         payload = json.dumps({"session_id": "g-2", "source": "startup",
                               "transcript_path": str(self.transcript)})
-        for hook in ("session-start", "stop", "pre-compact", "session-end"):
+        for hook in ("session-start", "session-start-shared", "stop", "pre-compact", "session-end"):
             proc = run_hook(hook, self.project, self.shared, stdin=payload, env_extra=env, shim=shim)
             self.assertEqual(proc.returncode, 0, hook)
             self.assertEqual(proc.stdout, "", hook)
@@ -933,7 +933,7 @@ class SessionStartSweepAndPending(WorkerBase):
             return json.loads(proc.stdout)["hookSpecificOutput"]["additionalContext"]
 
         ctx = context(start)
-        self.assertIn("- existing — existing note", ctx)
+        self.assertIn("- existing: existing note", ctx)
         self.assertIn("(2 pending candidate notes — /scribe-review turns them into notes or drops them)", ctx)
         self.assertNotIn("superseded", ctx)
 
@@ -1343,7 +1343,7 @@ class HookLaunchers(WorkerBase):
     def test_a_folder_that_cannot_be_written_shows_no_error(self):
         blocked = self.base / "blocked"
         blocked.write_text("a file where the project folder should be", encoding="utf-8")
-        for hook in ("session-start", "stop", "pre-compact", "session-end"):
+        for hook in ("session-start", "session-start-shared", "stop", "pre-compact", "session-end"):
             proc = run_hook(hook, blocked, self.shared, stdin=json.dumps(
                 {"session_id": "s", "transcript_path": str(self.transcript)}))
             self.assertEqual((proc.returncode, proc.stderr), (0, ""), hook)

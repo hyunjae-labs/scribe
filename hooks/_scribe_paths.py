@@ -31,8 +31,9 @@ def _int_env(name: str, default: int) -> int:
         return default
 
 
-CATALOG_BUDGET = _int_env("SCRIBE_CATALOG_BUDGET", 6000)  # map + titles at session start
-MAP_BUDGET = _int_env("SCRIBE_MAP_BUDGET", 1500)          # the project map's share of it
+# Of each of the two outputs at session start. Claude Code shows one over 10,000 characters only in part.
+CATALOG_BUDGET = max(0, min(9500, _int_env("SCRIBE_CATALOG_BUDGET", 9500)))
+MAP_BUDGET = _int_env("SCRIBE_MAP_BUDGET", 1500)  # the project map's share of the first one
 
 
 def start_logging() -> bool:

@@ -51,9 +51,9 @@ Do NOT duplicate content between destinations; link instead.
     `**Source:**` and the record's absolute path.
 
 → One line in the project's own CLAUDE.md (and AGENTS.md if present), never the global one
-  - At session start only titles are listed (shared notes first, then this project's,
-    within a size budget; a long project list collapses to one pointer line). Write a
-    `description:` that says when the note matters.
+  - Session start shows one line per note: its file name and the beginning of its
+    `description:`, or only the name of an older one when there are many. So name what it is
+    about, and say in the description when it matters.
   - If every session must know the rule itself, add one line that says when it applies
     and points to the note.
   - A mistake that keeps coming back goes to a repo test (below) when a test can catch
@@ -106,13 +106,14 @@ If the project keeps an index of its records, update or regenerate it.
 
 ---
 
-## Step 4: Keep the project map in step
-Session start shows the project map first: `.scribe/knowledge/MAP.md` (key facts, then
-"situation → search words → note"). When you add, rename or merge a project note:
-- add or fix its line: `- <situation> → \`<words>|<variants>\` → <note-slug>`
-- create the map from `${CLAUDE_SKILL_DIR}/templates/map.md` if the project has none
-- keep it under about 1,500 characters (session start cuts the rest); key facts are the few
-  things every session in this project needs, not a summary of every note.
+## Step 4: The project map (optional)
+Session start lists the notes in `.scribe/knowledge/` by itself: they need no line on the map. The map,
+`.scribe/knowledge/MAP.md`, stands before that list and holds only
+- key facts: the few things every session in this project needs
+- where records outside `.scribe/knowledge/` are: `- <situation> → \`<words>|<variants>\` → <path>`
+
+Create it from `${CLAUDE_SKILL_DIR}/templates/map.md` when there is something of this kind to say. Correct a
+line that no longer holds, and stay under about 1,500 characters (session start cuts the rest).
 
 ---
 

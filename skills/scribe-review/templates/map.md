@@ -1,6 +1,6 @@
 ---
 name: map
-description: Project map — key facts and where to look; scribe puts it first at session start
+description: Project map — key facts and records kept elsewhere; session start shows it first
 updated: {{today}}
 ---
 
@@ -9,5 +9,5 @@ updated: {{today}}
 - {{how to run it and its tests}}
 - {{a rule nobody may break, e.g. "release only through `make release`"}}
 
-## Situation → search words → note
-- {{situation, e.g. "before a release"}} → `{{words, e.g. release|deploy|ship}}` → {{note-slug}}
+## Records outside `.scribe/knowledge/`: situation → search words → where
+- {{situation, e.g. "choosing a library"}} → `{{words, e.g. library|framework}}` → {{path, e.g. docs/decisions/}}

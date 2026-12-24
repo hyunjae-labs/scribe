@@ -14,6 +14,7 @@ set "SCRIPT=%~1"
 
 set "PY_FILE="
 if "%SCRIPT%"=="session-start" set "PY_FILE=session_start.py"
+if "%SCRIPT%"=="session-start-shared" set "PY_FILE=session_start_shared.py"
 if "%SCRIPT%"=="pre-compact"   set "PY_FILE=pre_compact.py"
 if "%SCRIPT%"=="stop"          set "PY_FILE=stop.py"
 if "%SCRIPT%"=="session-end"   set "PY_FILE=session_end.py"
@@ -31,6 +32,7 @@ CMDBLOCK
 case "$0" in */*) SCRIPT_DIR="${0%/*}" ;; *) SCRIPT_DIR="." ;; esac
 case "$1" in
   session-start) exec python3 "${SCRIPT_DIR}/session_start.py" ;;
+  session-start-shared) exec python3 "${SCRIPT_DIR}/session_start_shared.py" ;;
   pre-compact)   exec python3 "${SCRIPT_DIR}/pre_compact.py" ;;
   stop)          exec python3 "${SCRIPT_DIR}/stop.py" ;;
   session-end)   exec python3 "${SCRIPT_DIR}/session_end.py" ;;

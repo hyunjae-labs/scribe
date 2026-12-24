@@ -3,9 +3,12 @@ scripts/scribe.py command line, in temp folders.
 
 python3 -m unittest discover -s tests
 """
+import itertools
 import json
 import os
+import random
 import re
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -23,6 +26,7 @@ import _scribe_core as core  # noqa: E402
 def run(hook, project, shared, stdin="{}", budget=None):
     env = dict(os.environ, CLAUDE_PROJECT_DIR=str(project), SCRIBE_SHARED_DIR=str(shared),
                SCRIBE_AUTO_NOTES="0")  # the in-session prompt; test_worker.py covers the default
+    env.pop("CLAUDE_CODE_ENTRYPOINT", None)  # whoever runs the tests
     if budget is not None:
         env["SCRIBE_CATALOG_BUDGET"] = str(budget)
     # The wrapper has no shebang (it is also a .cmd file); Claude Code's shell runs it as
@@ -30,6 +34,11 @@ def run(hook, project, shared, stdin="{}", budget=None):
     proc = subprocess.run(["/bin/sh", str(HOOKS / "run-hook.cmd"), hook], input=stdin, env=env,
                           capture_output=True, text=True, check=True)
     return json.loads(proc.stdout) if proc.stdout.strip() else None
+
+
+def units(text):
+    """Characters as Claude Code counts them, like JavaScript."""
+    return len(text.encode("utf-16-le")) // 2
 
 
 def note(folder, stem, description="", updated="2026-10-29", extra=(), body="Body line."):
@@ -71,9 +80,13 @@ class Folders(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def context(self, **kw):
-        out = run("session-start", self.project, self.shared, **kw)
-        return out and out["hookSpecificOutput"]["additionalContext"]
+    def context(self, hook="session-start", **kw):
+        out = run(hook, self.project, self.shared, **kw)
+        return out["hookSpecificOutput"]["additionalContext"] if out else ""
+
+    def lists(self, **kw):
+        """What the two hooks put in front of a session: the project's part and the shared one."""
+        return self.context(**kw), self.context("session-start-shared", **kw)
 
 
 class SupersedeHelper(unittest.TestCase):
@@ -109,22 +122,116 @@ class SupersedeHelper(unittest.TestCase):
         self.assertEqual(core.superseded_slugs(notes), set())
 
 
-class SessionStartCatalog(Folders):
-    def test_lists_shared_first_then_project(self):
+class SessionStartLists(Folders):
+    HOW_TO = "Open a note with Read"
+
+    def clear(self):
+        for folder in (self.project / ".scribe", self.shared):
+            shutil.rmtree(folder, ignore_errors=True)
+
+    def test_each_output_has_its_own_notes_and_says_where_they_are(self):
         note(self.shared, "zsh-traps", "zsh is the Mac shell")
         note(self.knowledge, "deploy-gate", "deploy only through the gate")
+        project, shared = self.lists()
+        self.assertIn("this project: `.scribe/knowledge/<name>.md` (1)\n", project)
+        self.assertIn("\n- deploy-gate: deploy only through the gate", project)
+        self.assertNotIn("zsh-traps", project)
+        self.assertIn(f"shared by all projects: `{self.shared}/<name>.md` (1)\n", shared)
+        self.assertIn("\n- zsh-traps: zsh is the Mac shell", shared)
+        self.assertNotIn("deploy-gate", shared)
+
+    def test_the_projects_titles_show_however_many_shared_notes_there_are(self):
+        for i in range(600):
+            note(self.shared, f"shared-note-of-usual-length-{i:03d}", "s" * 120, updated=f"2026-{i // 60 + 1:02d}-01")
+        for i in range(40):
+            note(self.knowledge, f"project-{i:02d}", "p" * 120)
+        project, shared = self.lists()
+        self.assertEqual([i for i in range(40) if f"\n- project-{i:02d}: ppp" not in project], [])
+        self.assertIn("shared-note-of-usual-length-599", shared)
+        self.assertNotIn("shared-note-of-usual-length-000", shared)
+
+    def test_the_instructions_come_once(self):
+        """With the project's list or map, else with the shared list."""
+        for has_note, has_map, has_shared in itertools.product((True, False), repeat=3):
+            self.clear()
+            if has_note:
+                note(self.knowledge, "local", "x")
+            if has_map:
+                self.knowledge.mkdir(parents=True, exist_ok=True)
+                (self.knowledge / "MAP.md").write_text("- a key fact\n", encoding="utf-8")
+            if has_shared:
+                note(self.shared, "everywhere", "y")
+            project, shared = self.lists()
+            here = has_note or has_map
+            self.assertEqual((project.count(self.HOW_TO), shared.count(self.HOW_TO)),
+                             (int(here), int(has_shared and not here)), (has_note, has_map, has_shared))
+            self.assertEqual((bool(project), bool(shared)), (here, has_shared))
+
+    def test_no_output_is_longer_than_claude_code_shows(self):
+        rng = random.Random(10)
+
+        def words(letters, most):
+            return "".join(rng.choice(letters) for _ in range(rng.randrange(1, most)))
+
+        for _ in range(5):
+            self.clear()
+            for folder, most in ((self.shared, 700), (self.knowledge, 300)):
+                for i in range(rng.randrange(most)):
+                    note(folder, "%d-%s" % (i, words("ab-\uac00\U0001f600", 45)), words("word \uac00\U0001f600", 300))
+            self.knowledge.mkdir(parents=True, exist_ok=True)
+            (self.knowledge / "MAP.md").write_text(words("fact \n\U0001f600", 5000), encoding="utf-8")
+            (self.project / ".scribe" / "decisions.json").write_text(json.dumps([
+                {"id": i, "state": "open", "record": "shared/x", "why": words("why \U0001f600", 500),
+                 "edits": [{"old": words("old \U0001f600", 500), "new": "new"}] * rng.randrange(1, 40)}
+                for i in range(1, 10)]), encoding="utf-8")
+            for budget in (None, 10 ** 6, rng.randrange(9500)):
+                for text in self.lists(budget=budget):
+                    self.assertLessEqual(units(text), min(9500, budget or 9500))
+
+    def test_long_changes_that_wait_leave_the_titles_their_room(self):
+        for i in range(40):
+            note(self.knowledge, f"local-{i:02d}", "x")
+        (self.project / ".scribe" / "decisions.json").write_text(json.dumps([
+            {"id": i, "state": "open", "record": "shared/x", "edits": [{"old": "o" * 200, "new": "n" * 200}] * 30}
+            for i in range(1, 4)]), encoding="utf-8")
         text = self.context()
-        self.assertIn("- zsh-traps — zsh is the Mac shell", text)
-        self.assertIn("- deploy-gate — deploy only through the gate", text)
-        self.assertLess(text.index("zsh-traps"), text.index("deploy-gate"))
+        self.assertEqual(text.count("\n- local-"), 40)
+        self.assertIn("scribe: 3 changes wait for the user's decision", text)
+
+    def test_the_limit_can_be_lowered_but_not_raised(self):
+        for i in range(600):
+            note(self.shared, f"note-{i:03d}", "z" * 150)
+        for budget, limit in ((None, 9500), (50000, 9500), (3000, 3000)):
+            length = units(self.context("session-start-shared", budget=budget))
+            self.assertTrue(limit - 100 < length <= limit, (budget, length))
+        for budget in (0, -5):
+            self.assertEqual(self.context("session-start-shared", budget=budget), "")
+
+    def test_a_title_comes_before_the_description_of_another(self):
+        from _scribe_catalog import note_lines
+        notes = [{"stem": f"note-{i}", "desc": "d" * 200} for i in range(100, 200)]  # newest first
+        for width in (150, 100, 60):
+            line = "\n- note-100: " + "d" * (width - 1) + "\u2026"
+            for spare in (0, 99):  # not enough for one more character everywhere
+                self.assertEqual(note_lines(notes, 100 * len(line) + spare)[-1], line[1:].replace("100", "199"))
+        some = note_lines(notes, 100 * len("\n- note-100") + 5 * 62 + 61)
+        self.assertEqual([line.partition(":")[0] for line in some], ["- " + n["stem"] for n in notes])
+        self.assertEqual([len(line) > 20 for line in some], [True] * 5 + [False] * 95)
+        fewer = note_lines(notes, 600)
+        self.assertLessEqual(len("\n".join(fewer)) + 1, 600)
+        self.assertEqual(fewer[:-1], ["- " + n["stem"] for n in notes[:len(fewer) - 1]])
+        self.assertIn(f"{101 - len(fewer)} older notes not listed", fewer[-1])
+        self.assertIn("/scribe-search", fewer[-1])
 
     def test_newest_first(self):
         note(self.shared, "old", "old", updated="2026-01-01")
         note(self.shared, "new", "new", updated="2026-10-29")
-        text = self.context()
+        text = self.context("session-start-shared")
         self.assertLess(text.index("- new"), text.index("- old"))
 
     def test_no_output_without_notes_and_counter_reset(self):
+        self.assertEqual(self.context("session-start-shared"), "")
+        self.assertFalse(self.shared.exists() or (self.project / ".scribe").exists())  # it only reads
         legacy = self.project / ".scribe" / "turn_count"
         legacy.parent.mkdir(parents=True, exist_ok=True)
         legacy.write_text("7")
@@ -135,25 +242,10 @@ class SessionStartCatalog(Folders):
         self.assertFalse(legacy.exists())  # the shared counter of 0.5.0 is gone
         self.assertTrue(self.shared.is_dir())
 
-    def test_large_project_folds_to_pointer_within_budget(self):
-        note(self.shared, "zsh-traps", "zsh is the Mac shell")
-        for i in range(600):
-            note(self.knowledge, f"long-note-name-for-folding-{i:04d}", "x" * 120)
-        (self.project / "docs").mkdir()
-        (self.project / "docs" / "INDEX.md").write_text("index", encoding="utf-8")
-        text = self.context(budget=6000)
-        self.assertLessEqual(len(text), 6000)
-        self.assertIn("- zsh-traps — zsh is the Mac shell", text)
-        self.assertIn("600 notes, too many to list", text)
-        self.assertIn("docs/INDEX.md", text)
-        self.assertNotIn("long-note-name-for-folding-0000", text)
-
-    def test_tiny_budget_still_fits(self):
-        for i in range(50):
-            note(self.shared, f"shared-note-{i:02d}", "y" * 100)
-        text = self.context(budget=400)
-        self.assertLessEqual(len(text), 400)
-        self.assertIn("older shared notes not listed", text)
+    def test_a_note_is_listed_by_the_name_of_its_file(self):
+        note(self.knowledge, "deploy-gate", "before a release")
+        (self.knowledge / "deploy-gate.md").rename(self.knowledge / "deploy_gate_2026.md")
+        self.assertIn("\n- deploy_gate_2026: before a release", self.context())
 
     def test_title_folded_and_heading_fallbacks(self):
         self.knowledge.mkdir(parents=True)
@@ -165,12 +257,12 @@ class SessionStartCatalog(Folders):
         (self.knowledge / "INDEX.md").write_text("# index", encoding="utf-8")
         (self.knowledge / "log.md").write_text("# log", encoding="utf-8")
         text = self.context()
-        self.assertIn("- a — Title only", text)
-        self.assertIn("- b — folded text", text)
-        self.assertIn("- c — Heading only", text)
+        self.assertIn("- a: Title only", text)
+        self.assertIn("- b: folded text", text)
+        self.assertIn("- c: Heading only", text)
         self.assertNotIn("- INDEX", text)
         self.assertNotIn("- log", text)
-        self.assertIn("found with /scribe-search (or grep)", text)
+        self.assertIn("/scribe-search", text)
         self.assertIn("`updated:`", text)
 
     def test_description_quoting(self):
@@ -181,9 +273,9 @@ class SessionStartCatalog(Folders):
             '---\nname: q\ndescription: "Fix the build" is a recurring ask\n---\nBody', encoding="utf-8")
         (self.shared / "r.md").write_text(
             "---\nname: r\ndescription: 'it''s quoted'   # comment\n---\nBody", encoding="utf-8")
-        text = self.context()
-        self.assertIn('- q — "Fix the build" is a recurring ask', text)
-        self.assertIn("- r — it's quoted", text)
+        text = self.context("session-start-shared")
+        self.assertIn('- q: "Fix the build" is a recurring ask', text)
+        self.assertIn("- r: it's quoted", text)
 
     def test_old_trigger_lines_are_ignored(self):
         """A note from 0.4 lists by its description; its `triggers:` block, even a pattern that
@@ -191,25 +283,30 @@ class SessionStartCatalog(Folders):
         zsh_note(self.shared)
         note(self.knowledge, "broken", updated="2026-10-30",
              extra=["triggers:", "  Bash: 'echo ('", "enforce: warn", "description: still read"])
-        text = self.context()
-        self.assertIn('- zsh-is-the-mac-shell — The Bash tool on a Mac runs zsh: `echo =====` fails '
-                      'with "= not found".', text)
-        self.assertIn("- broken — still read", text)
+        project, shared = self.lists()
+        self.assertIn('- zsh-is-the-mac-shell: The Bash tool on a Mac runs zsh: `echo =====` fails '
+                      'with "= not found".', shared)
+        self.assertIn("- broken: still read", project)
         for word in ("trigger", "enforce", "block", "Quote it", "skipped", "["):
-            self.assertNotIn(word, text)
+            self.assertNotIn(word, project + shared)
         self.assertFalse((self.project / ".scribe" / "triggers.json").exists())
 
     def test_superseded_notes_are_hidden_with_a_count(self):
         note(self.knowledge, "old-rule", "old rule", updated="2026-01-01")
         note(self.knowledge, "new-rule", "new rule", updated="2026-11-01",
-             extra=["supersedes: old-rule"])
+             extra=["supersedes: old-rule, old-way"])
         note(self.knowledge, "other", "still current", updated="2026-10-01")
-        text = self.context()
-        self.assertIn("- new-rule — new rule", text)
-        self.assertIn("- other — still current", text)
-        self.assertNotIn("old-rule", text)
-        self.assertIn("1 superseded note omitted", text)
-        self.assertIn("--include-superseded", text)
+        note(self.shared, "old-way", "replaced by a note of the project")
+        note(self.shared, "plain", "x")
+        note(self.shared, "plain-too", "y")
+        project, shared = self.lists()
+        self.assertIn("- new-rule: new rule", project)
+        self.assertIn("- other: still current", project)
+        self.assertNotIn("old-rule", project)
+        self.assertNotIn("old-way", shared)
+        for text in (project, shared):
+            self.assertIn("1 superseded note omitted", text)
+            self.assertIn("--include-superseded", text)
 
     def test_supersedes_chain_hides_history_and_cycle_hides_nothing(self):
         note(self.knowledge, "v1", "one", updated="2026-01-01")
@@ -217,45 +314,43 @@ class SessionStartCatalog(Folders):
         note(self.knowledge, "v3", "three", updated="2026-03-01", extra=["supersedes: v2"])
         note(self.shared, "loop-a", "a", extra=["supersedes: loop-b"])
         note(self.shared, "loop-b", "b", extra=["supersedes: loop-a"])
-        text = self.context()
-        self.assertIn("- v3 — three", text)
-        self.assertNotIn("- v2", text)
-        self.assertNotIn("- v1", text)
-        self.assertIn("- loop-a — a", text)
-        self.assertIn("- loop-b — b", text)
-        self.assertIn("2 superseded notes omitted", text)
-
-    def test_catalog_without_superseded_notes_has_no_count_line(self):
-        note(self.knowledge, "plain", "x")
-        self.assertNotIn("superseded", self.context())
+        project, shared = self.lists()
+        self.assertIn("- v3: three", project)
+        self.assertNotIn("- v2", project)
+        self.assertNotIn("- v1", project)
+        self.assertIn("2 superseded notes omitted", project)
+        self.assertIn("- loop-a: a", shared)
+        self.assertIn("- loop-b: b", shared)
+        self.assertNotIn("superseded", shared)
 
 
 class SessionStartMap(Folders):
     MAP = ("---\nname: map\nupdated: 2026-11-01\n---\n\n## Key facts\n- Ships only with `make release`\n\n"
-           "## Situation → search words → note\n- before a release → `release|deploy|ship` → deploy-gate\n")
+           "## Situation \u2192 search words \u2192 record\n- choosing a library \u2192 `library|framework` \u2192 docs/decisions/\n")
 
     def test_project_map_comes_first(self):
         note(self.shared, "zsh-traps", "zsh is the Mac shell")
         note(self.knowledge, "deploy-gate", "deploy only through the gate")
         (self.knowledge / "MAP.md").write_text(self.MAP, encoding="utf-8")
-        text = self.context()
+        text, shared = self.lists()
         self.assertTrue(text.startswith("## scribe project map (`.scribe/knowledge/MAP.md`)\n## Key facts"))
-        self.assertIn("- before a release → `release|deploy|ship` → deploy-gate", text)
-        self.assertLess(text.index("Key facts"), text.index("## scribe notes"))
+        self.assertIn("- choosing a library \u2192 `library|framework` \u2192 docs/decisions/", text)
+        self.assertLess(text.index("Key facts"), text.index("- deploy-gate"))
         self.assertNotIn("name: map", text)
         self.assertNotIn("- map", text)  # the map is not listed as a note
+        self.assertNotIn("Key facts", shared)
 
     def test_long_map_is_cut_and_everything_fits(self):
         self.knowledge.mkdir(parents=True)
-        lines = "\n".join(f"- situation {i} → `word{i}` → note-{i}" for i in range(300))
+        lines = "\n".join(f"- situation {i} \u2192 `word{i}` \u2192 note-{i}" for i in range(300))
         (self.knowledge / "MAP.md").write_text(f"---\nname: map\n---\n{lines}\n", encoding="utf-8")
         for i in range(40):
-            note(self.shared, f"shared-note-{i:02d}", "z" * 120)
-        text = self.context(budget=3000)
-        self.assertLessEqual(len(text), 3000)
-        self.assertIn("… (cut; read `.scribe/knowledge/MAP.md` for the rest)", text)
+            note(self.knowledge, f"local-note-{i:02d}", "z" * 120)
+        text = self.context()
+        self.assertIn("\u2026 (cut; read `.scribe/knowledge/MAP.md` for the rest)", text)
+        self.assertLess(text.index("(cut;"), 1500)
         self.assertNotIn("situation 299", text)
-        self.assertIn("## scribe notes", text)
+        self.assertEqual(text.count("\n- local-note-"), 40)
 
 
 class OlderVersions(Folders):
@@ -263,7 +358,7 @@ class OlderVersions(Folders):
         note(self.shared, "old-but-read", "a", updated="2026-01-01")
         note(self.shared, "newest", "b", updated="2026-10-30")
         note(self.knowledge, "local", "c")
-        plain = self.context()
+        plain = self.lists()
         logs = (self.shared / ".hits.jsonl", self.project / ".scribe" / "hits.jsonl")
         self.assertFalse(any(log.exists() for log in logs))  # none is started any more
         now = time.time()
@@ -271,7 +366,7 @@ class OlderVersions(Folders):
             write_log(log, [{"t": iso(now - 400 * 86400), "kind": "start"}]
                       + [{"t": iso(now - 60), "note": "old-but-read", "kind": "read"}] * 9)
         before = [log.read_bytes() for log in logs]
-        self.assertEqual(self.context(), plain)
+        self.assertEqual(self.lists(), plain)
         self.assertEqual([log.read_bytes() for log in logs], before)
 
 

@@ -62,8 +62,6 @@ Route each finding to one place — do NOT duplicate, link instead:
   - Domain pitfalls the whole team will hit (non-obvious, not in docs)
   - Techniques that save significant time
   - Architectural decisions worth explaining to future team members
-  When you add or rename a project note, update the project map
-  (`.scribe/knowledge/MAP.md`: key facts, situation → search words → note).
 
 → SHARED notes, all projects `{SHARED_DIR}`:
   - Lessons that hold outside this project: shell and OS traps, tools, APIs,
@@ -71,10 +69,10 @@ Route each finding to one place — do NOT duplicate, link instead:
   - If the full record belongs to a project (with its commit or test), keep it
     there and write a short shared note that links to it.
 
-Only note titles are listed at session start, so give each note a clear
-description. If every session must know the rule itself, also add one line to
-this project's own CLAUDE.md (and AGENTS.md) that points to the note. Never to
-the global CLAUDE.md.
+Session start shows one line per note, its file name and description, so say
+there when it matters. If every session must know the rule itself, also add one
+line to this project's own CLAUDE.md (and AGENTS.md) that points to the note.
+Never to the global CLAUDE.md.
 
 → TEST: a technical mistake that recurred although a note existed
   → a repo test that fails on the pattern, plus the note and the CLAUDE.md line.
