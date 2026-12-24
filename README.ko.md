@@ -86,3 +86,4 @@ Claude Code와 Python 3.8 이상(`python3`, Windows는 `python`)입니다. 표�
 
 - 지난 대화 자체를 찾는 도구는 [lore](https://github.com/hyunjae-labs/lore/blob/main/README.ko.md)입니다. scribe는 짧은 규칙을, lore는 그 규칙이 나온 대화를 맡습니다.
 - 설정값과 만들어지는 파일은 [영어 README](README.md)에, 설계는 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)(영어)에 있습니다.
+- Claude가 스킬을 읽고 실제로 어떻게 하는지는 [`evals/`](evals/README.md)(영어)에서 잽니다. 실제로 겪은 상황마다 Claude Code 세션을 띄워 끝까지 시켜 보고, 그 결과도 함께 적어 둡니다.
