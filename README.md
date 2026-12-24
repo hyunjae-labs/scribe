@@ -147,8 +147,8 @@ Shared notes live outside any project, in `~/.claude/scribe/shared/*.md` (create
 Add to project `.gitignore`:
 
 ```
-.scribe/*
-!.scribe/knowledge/
+**/.scribe/*
+!**/.scribe/knowledge/
 ```
 
 Up to 0.9.0 this page gave three lines starting with `.scribe/`; with those, git ignores the notes too. After you replace them, the notes hidden so far show up in `git status`.

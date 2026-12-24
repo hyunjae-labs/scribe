@@ -62,18 +62,24 @@ def squash(text):
     return re.sub(r"[\s\-_]+", "", unicodedata.normalize("NFC", text).lower())
 
 
+def walk(folder):
+    """Paths of the notes in a folder and its subfolders; hidden folders are left out."""
+    for root, subdirs, files in os.walk(folder):
+        subdirs[:] = sorted(s for s in subdirs if not s.startswith("."))
+        for name in sorted(files):
+            if name.endswith(".md") and name.upper() not in core.SKIP:
+                yield os.path.join(root, name)
+
+
 def load(dirs, extra=(), memory=""):
     """Every note as a dict: scope, stem, path, name, desc, updated, lines. With
     ``memory``, the files of that auto memory folder too (scope "memory")."""
     paths = [("shared", os.path.join(dirs.shared, n)) for n in core.note_files(dirs.shared)]
-    paths += [("project", os.path.join(dirs.knowledge, n)) for n in core.note_files(dirs.knowledge)]
+    paths += [("project", p) for p in walk(dirs.knowledge)]
     if memory:
         paths += [("memory", os.path.join(memory, n)) for n in core.note_files(memory) if n != "MEMORY.md"]
     for folder in extra:
-        for root, subdirs, files in os.walk(folder):
-            subdirs[:] = sorted(s for s in subdirs if not s.startswith("."))
-            paths += [(dirs.label(folder), os.path.join(root, f))
-                      for f in sorted(files) if f.endswith(".md") and f.upper() not in core.SKIP]
+        paths += [(dirs.label(folder), p) for p in walk(folder)]
     notes, seen = [], set()
     for scope, path in paths:
         real = os.path.realpath(path)
@@ -461,7 +467,7 @@ def lint(dirs):
     """
     records = []
     paths = [("shared", os.path.join(dirs.shared, n)) for n in core.note_files(dirs.shared)]
-    paths += [("project", os.path.join(dirs.knowledge, n)) for n in core.note_files(dirs.knowledge)]
+    paths += [("project", p) for p in walk(dirs.knowledge)]
     for scope, path in paths:
         try:
             with open(path, encoding="utf-8") as f:

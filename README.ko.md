@@ -76,8 +76,8 @@ Claude Code와 Python 3.8 이상(`python3`, Windows는 `python`)입니다. 표�
 노트를 git으로 팀과 나누려면 프로젝트 `.gitignore`에 이렇게 넣습니다.
 
 ```
-.scribe/*
-!.scribe/knowledge/
+**/.scribe/*
+!**/.scribe/knowledge/
 ```
 
 0.9.0까지는 여기에 `.scribe/`로 시작하는 세 줄을 안내했는데, 그렇게 쓰면 노트까지 git에서 빠집니다. 위의 두 줄로 바꾸면 그동안 숨어 있던 노트가 `git status`에 나타납니다.

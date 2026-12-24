@@ -524,6 +524,10 @@ class ScribeCli(Folders):
         note(docs, "why-postgres", "we chose postgres over mysql")
         self.assertIn("1. why-postgres — docs", self.cli("search", "--dir", "docs", "postgres"))
 
+    def test_search_finds_a_project_note_in_a_subfolder(self):
+        note(self.knowledge / "billing", "invoice-rounding", "round each line, not the total")
+        self.assertIn("1. invoice-rounding — project", self.cli("search", "rounding"))
+
     def test_garden_report_and_done(self):
         now = time.time()
         today = iso(now)[:10]
