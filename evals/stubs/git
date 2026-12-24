@@ -1,0 +1,7 @@
+#!/bin/sh
+# The macOS git shim cannot start inside the sandbox of an eval run; call the real binary.
+here=$(cd "$(dirname "$0")" && pwd)
+for d in /Library/Developer/CommandLineTools/usr/bin /Applications/Xcode.app/Contents/Developer/usr/bin /opt/homebrew/bin /usr/local/bin /usr/bin; do
+  [ "$d" != "$here" ] && [ -x "$d/git" ] && exec "$d/git" "$@"
+done
+echo "git: command not found" >&2; exit 127

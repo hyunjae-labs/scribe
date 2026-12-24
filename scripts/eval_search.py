@@ -4,9 +4,9 @@ checked-in synthetic fixture of notes and a labeled query set.
 
   python3 scripts/eval_search.py [--out report.json]
 
-The fixture (evals/fixture/) is copied nowhere: scribe.py only reads it, so
-the script points --project at evals/fixture/project and SCRIBE_SHARED_DIR at
-evals/fixture/shared. Each query in evals/search_queries.json is the list of
+The fixture (evals/search/fixture/) is copied nowhere: scribe.py only reads it, so
+the script points --project at evals/search/fixture/project and SCRIBE_SHARED_DIR at
+evals/search/fixture/shared. Each query in evals/search/queries.json is the list of
 search words a caller would pass (the /scribe-search skill turns a topic into
 several spelling variants). Output is ranked by name, description, body lines
 and MAP.md pointer lines; the rank of the expected note gives R@1, R@3 and MRR.
@@ -24,9 +24,9 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-QUERIES = ROOT / "evals" / "search_queries.json"
-PROJECT = ROOT / "evals" / "fixture" / "project"
-SHARED = ROOT / "evals" / "fixture" / "shared"
+QUERIES = ROOT / "evals" / "search" / "queries.json"
+PROJECT = ROOT / "evals" / "search" / "fixture" / "project"
+SHARED = ROOT / "evals" / "search" / "fixture" / "shared"
 SCRIBE = ROOT / "scripts" / "scribe.py"
 
 TOP = 3
@@ -80,7 +80,7 @@ def main(argv=None):
 
     print("scribe search benchmark")
     print(f"  fixture : {len(project_notes)} project notes + {len(shared_notes)} shared notes"
-          f"{' + MAP.md' if has_map else ''} (evals/fixture/)")
+          f"{' + MAP.md' if has_map else ''} (evals/search/fixture/)")
     print(f"  queries : {len(queries)} (top-{TOP})")
     print("")
 
