@@ -2,11 +2,12 @@
 name: scribe-search
 description: >-
   Searches what the scribe notes already say (lessons and decisions written down in earlier sessions: the
-  shared notes, this project's notes and the project map) and re-checks their status claims against the code,
-  fixing a note that turned out wrong. Use before acting or answering when a task touches something the notes
-  may cover, when a session-start title is not enough to decide, or when the user asks whether something was
-  already learned or decided, and before you open or grep the notes yourself. "what do the notes say", "did we
-  decide this", "is there a note on this", "이거 전에 정한 적 있어?", "어떻게 하기로 정했더라?", "적어 둔 거 찾아봐".
+  shared notes, this project's notes, also in record folders of its own, and the project map) and re-checks
+  their status claims against the code, fixing a note that turned out wrong. Use before acting or answering
+  when a task touches something the notes may cover, when a session-start title is not enough to decide, or
+  when the user asks whether something was already learned or decided, and before you search or grep the notes
+  yourself. "what do the notes say", "did we decide this", "is there a note on this", "이거 전에 정한 적 있어?",
+  "어떻게 하기로 정했더라?", "적어 둔 거 찾아봐".
   For a past conversation itself (what was said or tried in it), use lore when it is installed.
 argument-hint: <topic>
 allowed-tools:

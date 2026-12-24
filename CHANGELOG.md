@@ -14,15 +14,15 @@
 ### How it is fixed
 
 - The README gives two lines that work, also for several projects inside one repository. If you use the old ones, change them as described under "How to update".
-- The descriptions now say when: before Claude opens or searches the notes, and when you ask it to record something. That holds for a project with its own record folders too, and for requests in Korean. When a note no longer fits the code, Claude corrects it on the spot.
+- The descriptions now say when: before Claude searches the notes, and when you ask it to record something. That holds for a project with its own record folders too, and for requests in Korean. When a note no longer fits the code, Claude corrects it on the spot.
 
 ### Also fixed
 
 - `/scribe-review` looks for an existing note with the search of `/scribe-search`, so it finds other spellings of the topic too. That search also looks into the subfolders of `.scribe/knowledge/`.
-- A new line for CLAUDE.md, and a change to a rule or to your quoted words, always waits for your own yes, even if you have said that records need no approval.
+- A change to a rule that forbids something or to your quoted words always waits for your own yes, even if you have said that records need no approval. So does a line for CLAUDE.md that was proposed in the background.
 - `/scribe-garden` shows its list first. If you have said that records need no approval, it tidies up at once, but it still asks before it deletes a note that was never committed and could not be brought back.
 - `/scribe-garden` finds status claims such as "fixed" in notes in other languages too, not only in English ones.
-- When Claude corrects one line of a note, it marks the claims it did not check as "(unverified)", because the new date makes the whole note look checked.
+- When Claude corrects one line of a note, it marks other claims such as "works" that it did not check as "(unverified)", because the new date makes the whole note look checked.
 
 ### Changed
 

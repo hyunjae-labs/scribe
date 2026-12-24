@@ -843,7 +843,8 @@ def main(argv=None):
                    help="regex of more status words, e.g. in the language the notes are written in")
     g.add_argument("--done", action="store_true", help="record the run and trim old hit lines")
     sub.add_parser("lint", help="check front matter and the optional provenance fields")
-    sub.add_parser("verify", help="check source: links: files and lore:// must exist, a URL only by its form")
+    sub.add_parser("verify", help="check source: links: a file must exist, lore:// is looked up if lore's index is on "
+                                  "this computer, a URL is checked only by its form")
     p = sub.add_parser("pending", help="list verified candidate notes waiting in .scribe/pending/")
     p.add_argument("--drop", metavar="FILE", default="", help="remove one pending file by name")
     p.add_argument("--items", default="", help="with --drop: only these candidate numbers, e.g. 1,3")

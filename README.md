@@ -173,7 +173,7 @@ Up to 0.9.0 this page gave three lines starting with `.scribe/`; with those, git
 
 `SCRIBE_AUTO_NOTES` (default `1`, automatic) — the background worker records without asking, except for what [needs your yes](#what-it-may-change). `0` stops it at the candidates: Claude then asks and records in the conversation.
 
-`SCRIBE_WORKER_TIMEOUT` (default `120`) — seconds before one `claude -p` call is abandoned; the bookmark stays in place, and the call is repeated at growing intervals, up to six times.
+`SCRIBE_WORKER_TIMEOUT` (default `120`) — seconds before the `claude -p` call that reads a conversation is abandoned; the bookmark stays in place, and the call is repeated at growing intervals, up to six times. The call that decides about the notes gets at least 300 seconds and is tried again with the next conversation.
 
 ### What it costs
 
