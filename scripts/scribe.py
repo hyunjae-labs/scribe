@@ -62,24 +62,18 @@ def squash(text):
     return re.sub(r"[\s\-_]+", "", unicodedata.normalize("NFC", text).lower())
 
 
-def walk(folder):
-    """Paths of the notes in a folder and its subfolders; hidden folders are left out."""
-    for root, subdirs, files in os.walk(folder):
-        subdirs[:] = sorted(s for s in subdirs if not s.startswith("."))
-        for name in sorted(files):
-            if name.endswith(".md") and name.upper() not in core.SKIP:
-                yield os.path.join(root, name)
-
-
 def load(dirs, extra=(), memory=""):
     """Every note as a dict: scope, stem, path, name, desc, updated, lines. With
     ``memory``, the files of that auto memory folder too (scope "memory")."""
     paths = [("shared", os.path.join(dirs.shared, n)) for n in core.note_files(dirs.shared)]
-    paths += [("project", p) for p in walk(dirs.knowledge)]
+    paths += [("project", os.path.join(dirs.knowledge, n)) for n in core.note_files(dirs.knowledge)]
     if memory:
         paths += [("memory", os.path.join(memory, n)) for n in core.note_files(memory) if n != "MEMORY.md"]
     for folder in extra:
-        paths += [(dirs.label(folder), p) for p in walk(folder)]
+        for root, subdirs, files in os.walk(folder):
+            subdirs[:] = sorted(s for s in subdirs if not s.startswith("."))
+            paths += [(dirs.label(folder), os.path.join(root, f))
+                      for f in sorted(files) if f.endswith(".md") and f.upper() not in core.SKIP]
     notes, seen = [], set()
     for scope, path in paths:
         real = os.path.realpath(path)
@@ -148,7 +142,7 @@ def search(dirs, terms, top, extra, include_superseded=False):
     terms = [t for t in dict.fromkeys(terms) if usable(t)]
     if not terms:
         return "Give at least one search word (two letters or more, or one letter of a non-Latin script)."
-    loaded = load(dirs, extra)
+    loaded = load(dirs, [dirs.knowledge, *extra])  # the project's folder again, for its subfolders
     superseded = core.superseded_slugs(loaded)
     notes = loaded if include_superseded else [n for n in loaded if n["stem"] not in superseded]
     omitted = len(loaded) - len(notes)
@@ -467,7 +461,7 @@ def lint(dirs):
     """
     records = []
     paths = [("shared", os.path.join(dirs.shared, n)) for n in core.note_files(dirs.shared)]
-    paths += [("project", p) for p in walk(dirs.knowledge)]
+    paths += [("project", os.path.join(dirs.knowledge, n)) for n in core.note_files(dirs.knowledge)]
     for scope, path in paths:
         try:
             with open(path, encoding="utf-8") as f:

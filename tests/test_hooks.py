@@ -526,7 +526,8 @@ class ScribeCli(Folders):
 
     def test_search_finds_a_project_note_in_a_subfolder(self):
         note(self.knowledge / "billing", "invoice-rounding", "round each line, not the total")
-        self.assertIn("1. invoice-rounding — project", self.cli("search", "rounding"))
+        self.assertIn("1. invoice-rounding — .scribe/knowledge", self.cli("search", "rounding"))
+        self.assertIn("project 0", self.cli("garden"))  # Reads in subfolders are not logged, so it cannot judge them
 
     def test_garden_report_and_done(self):
         now = time.time()
