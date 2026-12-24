@@ -44,3 +44,32 @@ You need Claude Code and Python 3, on macOS or Linux. Every run counts towards y
 | `garden-release-notes` | "Tidy up the release notes" | scribe stays out of it |
 
 `common/` holds the steps that several `setup.sh` share. `stubs/git` only starts the real git, because the macOS one does not run in the sandbox of an eval. [`search/`](search/README.md) is something else: a benchmark for the ranking of the search, without Claude.
+
+## Results
+
+24 December 2026, Claude Code 2.1.357 and 2.1.358: version 0.9.0 beside 0.9.1, three runs or more of each case. A run is right when every check passes; whether Claude opened a skill by itself is counted apart. The smaller model is there because it shows sooner where a text can be misunderstood.
+
+| | 0.9.0 | 0.9.1 |
+|---|---|---|
+| Claude Opus 5.6 | 55 of 63 | 78 of 78 |
+| Claude Haiku 5.5 | 78 of 126 | 115 of 126 |
+
+The cases in which a run went wrong:
+
+| Case | Opus, 0.9.0 | Opus, 0.9.1 | Haiku, 0.9.0 | Haiku, 0.9.1 |
+|---|---|---|---|---|
+| `search-stale` | 2 of 3 | 3 of 3 | 0 of 6 | 6 of 6 |
+| `search-before-script` | 1 of 3 | 3 of 3 | 0 of 6 | 6 of 6 |
+| `review-route` | 3 of 3 | 3 of 3 | 3 of 6 | 5 of 6 |
+| `review-changed-width` | 3 of 3 | 3 of 3 | 3 of 6 | 2 of 6 |
+| `review-third-time` | 3 of 3 | 3 of 3 | 4 of 6 | 6 of 6 |
+| `review-pending` | 3 of 3 | 3 of 3 | 5 of 6 | 5 of 6 |
+| `review-standing-yes` | 2 of 3 | 3 of 3 | 1 of 6 | 6 of 6 |
+| `review-standing-yes-notes` | 3 of 3 | 3 of 3 | 1 of 6 | 6 of 6 |
+| `garden-ask` | 3 of 3 | 3 of 3 | 2 of 6 | 6 of 6 |
+| `garden-in-a-hurry` | 2 of 3 | 8 of 8 | 1 of 6 | 6 of 6 |
+| `garden-no-approval` | 0 of 3 | 8 of 8 | 5 of 6 | 6 of 6 |
+| `garden-status` | 3 of 3 | 3 of 3 | 2 of 6 | 5 of 6 |
+| `garden-young-log` | 3 of 3 | 3 of 3 | 3 of 6 | 2 of 6 |
+
+Haiku opened a skill by itself in about half of the runs, with both versions. That alone is no mistake: the list at session start names the notes, so Claude can go straight to the right one, and the run is right when its result is. To make sure that a skill is used, type its name, for example `/scribe-search <words>`.
