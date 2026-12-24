@@ -13,6 +13,9 @@ allowed-tools:
 
 # /scribe-garden
 
+You propose, the user decides: nothing is written, merged or deleted before they approve your list
+(Step 3 names the one exception). A user in a hurry wants a short list, not changes made without one.
+
 ## Step 1: Get the report
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/scribe.py" --project "${CLAUDE_PROJECT_DIR}" garden --status-words '<word>|<word>|<word>'
@@ -27,27 +30,28 @@ The prune candidates come from the hits logs that the PreToolUse hook writes whe
 `.scribe/hits.jsonl` for this project's notes and `<shared folder>/.hits.jsonl` for shared notes.
 A Read of a note counts as a use. Pruning is judged only once the logs are 60 days old.
 
-## Step 2: Work through the report — read before you propose
-Change nothing yet: this step makes the list, and Step 3 says when to apply it.
-1. **Duplicates**: read both notes. Merge only when they say the same thing: keep the clearer name,
-   combine the facts (keep every `**Source:**` line), set `updated:` to today, delete the other
-   file, then grep for its name and fix the links (MAP.md, CLAUDE.md and AGENTS.md pointers,
-   Source lines). Notes that are related but different stay apart.
-2. **Status claims**: check each listed line against the code or the environment now. Correct what is
-   wrong, mark "(unverified)" what you cannot check, and set `updated:`. The report lists at most three
-   lines of a note, and the new date makes the whole note look checked: check its other claims too.
+## Step 2: Make the list — read before you propose
+1. **Duplicates**: read both notes. Only notes that say the same thing are merged; related but different
+   ones stay apart.
+2. **Status claims**: check each listed line against the code or the environment now. A wrong one is
+   corrected, and one you cannot check is marked "(unverified)". The report lists at most three lines of
+   a note, and the new `updated:` date makes the whole note look checked: check its other claims too.
 3. **Prune candidates**: read each one and propose one of: delete it (git keeps it only if it was
    committed: when `git log --oneline -- <file>` prints nothing, say that it is gone for good),
    move a shared note to `<shared folder>/archive/` (no longer listed, still greppable), or keep it
    (say why).
 4. **Project map**: when missing, draft it from `${CLAUDE_PLUGIN_ROOT}/skills/scribe-review/templates/map.md`;
-   add the notes that are not on it; drop lines that name a missing note. Keep it under about 1,500
-   characters, since session start cuts the rest.
+   otherwise add the notes that are not on it and drop lines that name a missing note. Keep it under about
+   1,500 characters, since session start cuts the rest.
 
 ## Step 3: Ask once, then apply
 Show the user one list with one line per change: what, which note, why. Apply what they approve —
 or apply directly if the user or the project instructions say records need no approval. Even then, ask
 before you delete a prune candidate that was never committed: nothing brings it back.
+
+- Set `updated:` to today in every note you change.
+- To merge, keep the clearer name and combine the facts, with every `**Source:**` line. Delete the other
+  file, then grep for its name and fix the links (MAP.md, CLAUDE.md and AGENTS.md pointers, Source lines).
 
 ## Step 4: Record the run
 ```bash
