@@ -18,7 +18,7 @@ import _scribe_core as core
 import _scribe_curator as curator
 import _scribe_turns as turns
 import _scribe_worker as worker
-from _scribe_paths import PROJECT_ROOT, ROOT, LOG_FILE, TURNS_DIR, KNOWLEDGE_DIR, SHARED_DIR, start_logging
+from _scribe_paths import PROJECT_ROOT, ROOT, TURNS_DIR, KNOWLEDGE_DIR, SHARED_DIR, start_logging
 
 try:
     sys.stdout.reconfigure(encoding="utf-8")  # Windows pipes default to the local code page
