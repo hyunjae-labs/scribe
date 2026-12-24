@@ -151,14 +151,17 @@ words. It puts such changes on a list:
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/scribe.py" --project "${CLAUDE_PROJECT_DIR}" decide
 ```
 "No change waits for a decision." → skip this step. Otherwise show each in one short line in the
-user's language and ask yes or no, whatever the project says about approval. Then
+user's language, ask yes or no, and change nothing until the user has answered. "Records need no
+approval", from the project or from the user, does not settle them: it was said before the user saw
+these changes, and each one alters a rule of theirs. After the answer run
 `decide --accept <numbers>` or `decide --drop <numbers>`; a dropped one is not proposed again.
 
 ---
 
 ## Step 7: Ask, write, report
 Ask the user before writing or dropping, unless the user or the project instructions say records
-need no approval. Show one list, one line each: what, where to (or "drop"), why.
+need no approval (the changes of Step 6 wait for an answer in any case). Show one list, one line
+each: what, where to (or "drop"), why.
 After writing, report in one line what was recorded and where, and how many candidates were
 merged, dropped and left.
 
