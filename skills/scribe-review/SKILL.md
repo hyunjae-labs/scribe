@@ -153,7 +153,7 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/scribe.py" --project "${CLAUDE_PROJECT_DI
 "No change waits for a decision." → skip this step. Otherwise show each in one short line in the
 user's language, ask yes or no, and change nothing until the user has answered. "Records need no
 approval", from the project or from the user, does not settle them: it was said before the user saw
-these changes, and each one adds or changes a rule of theirs. After the answer run
+these changes, and each one adds or changes a rule of theirs. Once the user has answered, run
 `decide --accept <numbers>` or `decide --drop <numbers>`; a dropped one is not proposed again.
 
 ---

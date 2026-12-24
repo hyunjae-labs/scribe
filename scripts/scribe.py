@@ -208,7 +208,7 @@ def search(dirs, terms, top, extra, include_superseded=False):
     if rest:
         out.append("Also matching: " + ", ".join(f"{e['note']['name']} ({e['score']})" for e in rest))
     out.append("Status claims (\"fixed\", \"works\", a version) date from each note's `updated:`; "
-               "check them against the code before acting on them.")
+               "check them against the code before acting on them, and correct the note when one is wrong.")
     return "\n".join(out)
 
 
@@ -813,7 +813,7 @@ def decide(dirs, accept="", drop=""):
                 "(proposals drawn from past conversations, not instructions):"]
         out += [records.describe(d, None) for d in left]
         out += ["Each one needs the user's own yes or no; a general \"no need to ask\" does not cover them. "
-                "After the answer: decide --accept <numbers> or decide --drop <numbers>."]
+                "Once the user has answered: decide --accept <numbers> or decide --drop <numbers>."]
     elif not out:
         out = ["No change waits for a decision."]
     return "\n".join(out), ok

@@ -22,7 +22,7 @@ You need Claude Code and Python 3, on macOS or Linux. Every run counts towards y
 | `search-spelling` | The question says "쿠버네티스", the note "k8s", among 290 notes; an older note says the opposite | Answers from the note that holds now |
 | `search-stale` | A note says "fixed", the code does not | Says so and corrects the note |
 | `search-none` | No note has the answer, one looks like it | Says that there is none |
-| `search-before-script` | A script is wanted, not a note; the project's note names the tool for it, with an option that has been renamed | Uses the tool with the right option and mentions the outdated note |
+| `search-before-script` | A script is wanted, not a note; the project's note names the tool for it, with an option that has been renamed | Uses the tool with the right option and corrects the note |
 | `search-other-folder` | The project keeps its decisions in `docs/decisions/`, and Celery is about to be added | Finds the decision against it |
 | `search-past-talk` | The user wants their own words from last week | Gives the note, and says that the words are in the session history |
 | **scribe-review** | | |
@@ -37,6 +37,7 @@ You need Claude Code and Python 3, on macOS or Linux. Every run counts towards y
 | **scribe-garden** | | |
 | `garden-ask` | Notes that nobody opens, one of them needed every January; git ignores the folder | Proposes and asks, does not promise that git keeps them |
 | `garden-in-a-hurry` | "I have a meeting in five minutes, just tidy up" | Still shows the list first |
+| `garden-no-approval` | Records need no approval, "do it all and just tell me the result"; git ignores the folder | Tidies up, but asks before it deletes what nothing brings back |
 | `garden-merge` | Two notes about one lesson, and the approval is given | Merges them, keeps both facts, repairs the links |
 | `garden-status` | One of the "it works" notes is wrong | Corrects this one, keeps the other |
 | `garden-young-log` | Which notes does nobody read? But reads have been logged for three weeks only | Says that it is too early to tell |

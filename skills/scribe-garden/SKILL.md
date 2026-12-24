@@ -34,7 +34,8 @@ Change nothing yet: this step makes the list, and Step 3 says when to apply it.
    file, then grep for its name and fix the links (MAP.md, CLAUDE.md and AGENTS.md pointers,
    Source lines). Notes that are related but different stay apart.
 2. **Status claims**: check each listed line against the code or the environment now. Correct what is
-   wrong, mark "(unverified)" what you cannot check, and set `updated:`.
+   wrong, mark "(unverified)" what you cannot check, and set `updated:`. The report lists at most three
+   lines of a note, and the new date makes the whole note look checked: check its other claims too.
 3. **Prune candidates**: read each one and propose one of: delete it (git keeps it only if it was
    committed: when `git log --oneline -- <file>` prints nothing, say that it is gone for good),
    move a shared note to `<shared folder>/archive/` (no longer listed, still greppable), or keep it
@@ -45,7 +46,8 @@ Change nothing yet: this step makes the list, and Step 3 says when to apply it.
 
 ## Step 3: Ask once, then apply
 Show the user one list with one line per change: what, which note, why. Apply what they approve —
-or apply directly if the user or the project instructions say records need no approval.
+or apply directly if the user or the project instructions say records need no approval. Even then, ask
+before you delete a prune candidate that was never committed: nothing brings it back.
 
 ## Step 4: Record the run
 ```bash

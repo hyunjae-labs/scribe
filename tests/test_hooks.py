@@ -186,7 +186,7 @@ class SessionStartCatalog(Folders):
         self.assertIn("- c — Heading only", text)
         self.assertNotIn("- INDEX", text)
         self.assertNotIn("- log", text)
-        self.assertIn("found with grep", text)
+        self.assertIn("found with /scribe-search (or grep)", text)
         self.assertIn("`updated:`", text)
 
     def test_description_quoting(self):
