@@ -5,7 +5,7 @@ description: >-
   shared notes, this project's notes and the project map. Use before acting or answering when a task touches
   something the notes may cover, when a session-start title is not enough to decide, or when the user asks
   whether something was already learned or decided, and before you grep the notes yourself. "what do the notes
-  say", "did we decide this", "is there a note on this", "이거 전에 정한 적 있어?", "노트에 있어?", "적어 둔 거 찾아봐".
+  say", "did we decide this", "is there a note on this", "이거 전에 정한 적 있어?", "어떻게 하기로 정했더라?", "적어 둔 거 찾아봐".
   For a past conversation itself (what was said or tried in it), use lore when it is installed.
 argument-hint: <topic>
 allowed-tools:

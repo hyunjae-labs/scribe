@@ -28,6 +28,7 @@ The prune candidates come from the hits logs that the PreToolUse hook writes whe
 A Read of a note counts as a use. Pruning is judged only once the logs are 60 days old.
 
 ## Step 2: Work through the report — read before you propose
+Change nothing yet: this step makes the list, and Step 3 says when to apply it.
 1. **Duplicates**: read both notes. Merge only when they say the same thing: keep the clearer name,
    combine the facts (keep every `**Source:**` line), set `updated:` to today, delete the other
    file, then grep for its name and fix the links (MAP.md, CLAUDE.md and AGENTS.md pointers,
