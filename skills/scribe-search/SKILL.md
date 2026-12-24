@@ -1,6 +1,12 @@
 ---
 name: scribe-search
-description: Search what scribe notes already say before acting or answering — shared notes (~/.claude/scribe/shared/), this project's notes (.scribe/knowledge/ and the record folders its CLAUDE.md names) and the project map. Searches spelling variants together (the user's language and English, spacing, transliteration, abbreviations), reads the top 3, and re-checks their status claims against the code, fixing a note that turned out wrong. Use when a task touches something the notes may cover, when a session-start title is not enough to decide, or when the user asks whether something was already learned or decided ("did we", "last time", "what do the notes say").
+description: >-
+  Searches what the scribe notes already say: lessons and decisions written down in earlier sessions, in the
+  shared notes, this project's notes and the project map. Use before acting or answering when a task touches
+  something the notes may cover, when a session-start title is not enough to decide, or when the user asks
+  whether something was already learned or decided, and before you grep the notes yourself. "what do the notes
+  say", "did we decide this", "is there a note on this", "이거 전에 정한 적 있어?", "노트에 있어?", "적어 둔 거 찾아봐".
+  For a past conversation itself (what was said or tried in it), use lore when it is installed.
 argument-hint: <topic>
 allowed-tools:
   - Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/scribe.py" *)
@@ -48,7 +54,9 @@ A note's claims — "fixed", "works", "not supported yet", a version, a count �
 the code or the environment: read the file, run the command, or `git log --since=<updated>` on the
 files the note names.
 - Still true → use it.
-- Wrong → fix that line in the note, set `updated:` to today, and say so in one line.
+- Wrong → fix that line in the note, set `updated:` to today, and say so in one line. The new
+  date makes the whole note look checked: mark its other status claims "(unverified)" unless you
+  checked them too.
 - Cannot check → say "(unverified)" wherever you rely on it.
 
 ## Step 5: Answer

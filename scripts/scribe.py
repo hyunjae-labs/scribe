@@ -1,4 +1,4 @@
-"""scribe command line, used by the /scribe-search and /scribe-garden skills.
+"""scribe command line, used by the /scribe-search, /scribe-review and /scribe-garden skills.
 
   python3 scripts/scribe.py search [--top 3] [--include-superseded] [--dir DIR]... TERM [TERM...]
   python3 scripts/scribe.py garden [--days 60] [--stale 30] [--status-words RE]
@@ -823,22 +823,25 @@ def main(argv=None):
     except Exception:
         pass
     ap = argparse.ArgumentParser(prog="scribe.py", description=__doc__.split("\n\n")[0])
-    ap.add_argument("--project", default="")
+    ap.add_argument("--project", default="",
+                    help="project root (default: CLAUDE_PROJECT_DIR, else the current directory)")
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("search", help="rank notes by spelling variants of a topic")
-    s.add_argument("terms", nargs="+")
-    s.add_argument("--top", type=int, default=3)
+    s.add_argument("terms", nargs="+", help="search words: spellings, translations and abbreviations of one topic")
+    s.add_argument("--top", type=int, default=3, help="notes listed with path and description (default 3)")
     s.add_argument("--dir", action="append", default=[], help="another record folder (recursive)")
     s.add_argument("--include-superseded", action="store_true",
                    help="also search notes another note supersedes (history)")
     g = sub.add_parser("garden", help="monthly report: duplicates, status claims, prune, project map")
-    g.add_argument("--days", type=int, default=60)
-    g.add_argument("--stale", type=int, default=30)
+    g.add_argument("--days", type=int, default=60,
+                   help="prune candidates: not opened or updated in this many days (default 60)")
+    g.add_argument("--stale", type=int, default=30,
+                   help="re-check status claims of notes not updated in this many days (default 30)")
     g.add_argument("--status-words", default="",
                    help="regex of more status words, e.g. in the language the notes are written in")
     g.add_argument("--done", action="store_true", help="record the run and trim old hit lines")
     sub.add_parser("lint", help="check front matter and the optional provenance fields")
-    sub.add_parser("verify", help="check source: links deterministically (files, URLs, lore://)")
+    sub.add_parser("verify", help="check source: links: files and lore:// must exist, a URL only by its form")
     p = sub.add_parser("pending", help="list verified candidate notes waiting in .scribe/pending/")
     p.add_argument("--drop", metavar="FILE", default="", help="remove one pending file by name")
     p.add_argument("--items", default="", help="with --drop: only these candidate numbers, e.g. 1,3")
