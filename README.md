@@ -12,7 +12,7 @@ I built it in May 2026 for my own Claude Code work and used it for five months b
 
 ---
 
-A Claude Code plugin that goes back over each conversation in the background and puts every lesson in the one place where it works: the project's Memory, a project note, a shared note read in every project, or one line in the project's CLAUDE.md (that one asks you first). At session start it shows the project map and lists the notes' titles, so Claude knows what exists.
+A Claude Code plugin that goes back over each conversation in the background and puts every lesson in the one place where it works: the project's Memory, a project note, a shared note read in every project, or one line in the project's CLAUDE.md (that one asks you first). At session start it lists this project's notes and the shared ones, one line each, so Claude knows what exists.
 
 Coding agents forget what they learned when a session ends, so the same trap costs you twice. scribe reads what is new while you work, when a conversation is compacted and when it ends, and writes down what the next session would otherwise get wrong. When a record turns out wrong or outdated, it is corrected, not appended to. For a mistake that comes back although it was written down, ask for `/scribe-review`: it can add a failing test, because a test stops a repeat and a note does not.
 
@@ -26,11 +26,11 @@ How scribe pairs with [lore](https://github.com/hyunjae-labs/lore), and how `sup
 
 <img src="docs/architecture-en.png" width="520" alt="hooks start a detached worker; claude -p extracts candidates, Python checks the quotes, a second claude -p compares them with the records, and Python writes the files">
 
-Five hooks and three skills, in three layers. The two model calls get no tools and answer in JSON only; plain Python checks the answer and writes the files, because a transcript also holds text that nobody should trust, such as web pages.
+Hooks on four events and two skills. The two model calls get no tools and answer in JSON only; plain Python checks the answer and writes the files, because a transcript also holds text that nobody should trust, such as web pages.
 
 **Find what is known**
 
-1. **SessionStart hook** — Starts this session's turn count over on a new conversation (startup, `/clear`); a resume or a compaction keeps it. Puts the project map first: `.scribe/knowledge/MAP.md`, a short page of key facts and "situation → search words → note" lines, cut to `SCRIBE_MAP_BUDGET` characters (default 1500). Then lists one line per note (title — description): shared notes first, then this project's, newest first, everything within `SCRIBE_CATALOG_BUDGET` characters (default 6000). Whole notes are not injected (until 0.1.2 that grew past 200KB); Claude opens a note when its title fits the task. When the list does not fit, descriptions get shorter, then the project's titles give way to one pointer line (count, where to search, the project's index if it has one). What every session must know goes into CLAUDE.md as one line.
+1. **SessionStart hooks** — Show Claude two lists of notes, one line per note (its file name and when it matters), newest first. The first is this project's: the project map if there is one, the notes, and what waits for you. The second has the shared notes. They come from two hooks because Claude Code shows one hook's output in full only up to 10,000 characters; so a long shared list takes no room from the project's. Each stays within `SCRIBE_CATALOG_BUDGET` characters (9500). When a list does not fit, its descriptions get shorter, then only the newest notes keep one, and last the oldest titles are left out, with a line that says how many. Whole notes are not injected (until 0.1.2 that grew past 200KB); Claude opens a note when its line fits the task. What every session must know goes into CLAUDE.md as one line. The first hook also starts this session's turn count over on a new conversation (startup, `/clear`); a resume or a compaction keeps it.
 2. **`/scribe-search` skill** — Searches the notes for several spellings of a topic at once (the user's language and English, with and without spaces, transliterations, abbreviations), ranks them with `scripts/scribe.py` (name, description, body, and the project map's pointers), reads the top 3, and checks their status claims ("fixed", "works", a version) against the code — those date from the note's `updated:`. A note that turned out wrong is fixed on the spot.
 
 **Write it down**
@@ -38,17 +38,12 @@ Five hooks and three skills, in three layers. The two model calls get no tools a
 3. **Stop hook** — Counts this session's turns. Every 10th turn, and at the first turn end after the conversation was compacted, starts the background worker, which reads what is new once that is at least 6,000 characters. Claude is not interrupted and nothing is printed. Each session keeps its own count. (With `SCRIBE_AUTO_NOTES=0` it injects a `[SCRIBE] Reflect...` prompt instead, and Claude records in the conversation.)
 4. **Background worker** — The Stop hook above and the `PreCompact` and `SessionEnd` hooks (a closed session, `/clear`) start `scripts/extract_worker.py` detached and return at once, so a session is never blocked or broken by it. It works in two steps, each a headless Claude without tools, MCP servers or any of your settings:
    - **Extract.** It reads only what is new since its bookmark for this conversation (`.scribe/cursors/<session>.json`: transcript path and position) and lists candidate lessons, each with a verbatim quote. Plain code checks every quote against the transcript; for a preference it must be in what you typed yourself, not in Claude's answer, a pasted text or a program's notice.
-   - **Decide.** It compares the candidates with the closest existing records, the memory index and the CLAUDE.md files, and answers for each: drop it, correct an existing record, write a new one, or ask you. Most are dropped, because they are already recorded. Plain code checks the answer and does the writing (see [What it may change](#what-it-may-change)). Every decision, drops included, is logged in `.scribe/auto_notes.jsonl`.
+   - **Decide.** It compares the candidates with the closest existing records, the memory index and the CLAUDE.md files, and answers for each: drop it, correct an existing record, write a new one, or ask you. Most are dropped, because they are already recorded. Plain code checks the answer and does the writing (see [What it may change](#what-it-may-change)). Every decision, drops included, is logged in `.scribe/auto_notes.jsonl`. When the code refuses an answer, the next try sees why, and the record it was about. A candidate that three tries could not settle stays in `.scribe/pending/`; session start mentions it once a day until `/scribe-review` has dealt with it.
 
    The bookmark is set when a conversation starts and moves only after a clean run. So whatever was missed (a killed session, no network, a usage limit) is found later: when another conversation in the same project starts, or its worker runs, the transcript is longer than the bookmark says, and the worker reads on from there. The last bit of a conversation that was written to within 10 minutes waits, since it may still be running.
 
    Text is read once. A conversation scribe meets in the middle, such as one you had going before you installed it, is read from a day before that moment, and a forked one from where it left the original.
-5. **`/scribe-review` skill** — Invoked manually, or by the reflect prompt when `SCRIBE_AUTO_NOTES=0`. Follows the project's own record rules (CLAUDE.md / AGENTS.md) when it has them, searches before writing so an existing note is updated instead of duplicated, checks status statements before bumping `updated:`, keeps the project map in step, goes through the pending candidates (merge into a note, write a new one, or drop), and asks before writing unless the user or the project says records need no approval.
-
-**Measure and tidy**
-
-6. **PreToolUse hook** — Runs on Read only. A Read of a shared or project note is logged as a use: `.scribe/hits.jsonl` for this project's notes, `.hits.jsonl` in the shared folder for shared notes. The tool call itself goes on unchanged. Nothing in the logs leaves your machine, and they hold note names and times — not the tool input.
-7. **`/scribe-garden` skill** — Once a month: merges duplicate notes, re-checks old status claims, and proposes pruning notes that no session opened in 60 days. Session start reminds you when a month has passed.
+5. **`/scribe-review` skill** — Invoked manually, or by the reflect prompt when `SCRIBE_AUTO_NOTES=0`. Follows the project's own record rules (CLAUDE.md / AGENTS.md) when it has them, searches before writing so an existing note is updated instead of duplicated, checks status statements before bumping `updated:`, goes through the pending candidates (merge into a note, write a new one, or drop), and asks before writing unless the user or the project says records need no approval. It also merges two notes that say the same, and asks before it deletes one that was never committed.
 
 ### What it may change
 
@@ -108,10 +103,10 @@ The background worker fills the first four and proposes lines for CLAUDE.md; the
 | Destination | What goes there | Read when |
 |---|---|---|
 | **Memory** (personal, Claude Code's auto memory of the project) | User corrections of how Claude works, reports or asks; preferences | Built into Claude Code |
-| **Knowledge** (git-tracked; the project's record folders, default `.scribe/knowledge/`) | Domain pitfalls, time-saving techniques, architectural decisions | Title at session start (`.scribe/knowledge/` only); body when opened or searched |
-| **Shared notes** (`~/.claude/scribe/shared/`) | Lessons that hold in other projects too: shell and OS traps, tools, APIs, data vendors, Claude Code behavior; a short note linking to the project record when that is where the full record lives | Title at session start in every project; body when opened or searched |
+| **Knowledge** (git-tracked; the project's record folders, default `.scribe/knowledge/`) | Domain pitfalls, time-saving techniques, architectural decisions | One line at session start (`.scribe/knowledge/` only); body when opened or searched |
+| **Shared notes** (`~/.claude/scribe/shared/`) | Lessons that hold in other projects too: shell and OS traps, tools, APIs, data vendors, Claude Code behavior; a short note linking to the project record when that is where the full record lives | One line at session start in every project; body when opened or searched |
 | **One line in the project's CLAUDE.md** (and AGENTS.md; never the global one) | Something every session must know, or a mistake that keeps coming back and no test can catch; the line points to its note | Every session |
-| **Project map** (`.scribe/knowledge/MAP.md`) | Key facts and "situation → search words → note" lines | First thing at session start |
+| **Project map** (`.scribe/knowledge/MAP.md`, optional) | Key facts, and where records outside `.scribe/knowledge/` are | First thing at session start |
 | **Repo test** | A technical mistake that recurred although a note existed | Every test run |
 | **Skill file** | A fix for a skill that gave a wrong result | When the skill runs |
 
@@ -129,20 +124,19 @@ When scribe runs in any project, it creates:
 <project-root>/
 └── .scribe/
     ├── knowledge/*.md   ← git-tracked team knowledge
-    ├── knowledge/MAP.md ← the project map (git-tracked; written by /scribe-review)
-    ├── hits.jsonl       ← Reads of this project's notes, for /scribe-garden
-    ├── garden_last      ← date of the last /scribe-garden
+    ├── knowledge/MAP.md ← the project map, if there is one (git-tracked; written by /scribe-review)
     ├── hook.log         ← hook execution log
     ├── turns/*.json     ← Stop hook turn count, one file per session (removed after 14 days)
     ├── cursors/*.json   ← the worker's bookmark per session (transcript path + byte offset)
     ├── pending/*.json   ← candidate notes not yet decided on
+    ├── pending_told     ← empty; its date is the day session start last mentioned the unsettled ones
     ├── decisions.json   ← changes that wait for your yes, and the ones you declined
     ├── history/         ← originals of the records the worker changed (the last 20 of each)
     ├── auto_notes.jsonl ← what the background worker wrote, changed or dropped, and why
     └── worker.lock      ← PID lock so one extraction worker runs per project
 ```
 
-Shared notes live outside any project, in `~/.claude/scribe/shared/*.md` (created on first run), with their own `.hits.jsonl`, `.garden_last` and `.history/`. Preferences go to the folder Claude Code keeps its auto memory of the project in (`~/.claude/projects/<project>/memory/`, or where `autoMemoryDirectory` points); with auto memory off, nothing is written there.
+Shared notes live outside any project, in `~/.claude/scribe/shared/*.md` (created on first run), with their originals in `.history/`. Preferences go to the folder Claude Code keeps its auto memory of the project in (`~/.claude/projects/<project>/memory/`, or where `autoMemoryDirectory` points); with auto memory off, nothing is written there.
 
 Add to project `.gitignore`:
 
@@ -163,9 +157,9 @@ Up to 0.9.0 this page gave three lines starting with `.scribe/`; with those, git
 
 `SCRIBE_SHARED_DIR` (default `~/.claude/scribe/shared`) — folder of shared notes listed in every project.
 
-`SCRIBE_CATALOG_BUDGET` (default `6000`) — most characters session start may add: the project map and the title list together.
+`SCRIBE_CATALOG_BUDGET` (default `9500`, which is also the most) — most characters of each of the two texts at session start: the project's (map, notes, what waits for you) and the list of shared notes. With many notes, both are that long in every session; a lower number leaves more of the context to your work.
 
-`SCRIBE_MAP_BUDGET` (default `1500`) — most characters of the project map (at most half of the catalog budget).
+`SCRIBE_MAP_BUDGET` (default `1500`) — most characters of the project map (at most half of `SCRIBE_CATALOG_BUDGET`).
 
 `SCRIBE_WORKER_MODEL` (default `sonnet`) — model that extracts the candidates. `haiku` costs about a thirteenth, but see [What it costs](#what-it-costs).
 
@@ -198,22 +192,23 @@ scribe/
 │   ├── marketplace.json
 │   └── plugin.json
 ├── hooks/
-│   ├── _scribe_core.py     ← notes, the project map, hits logs (import-light)
+│   ├── _scribe_core.py     ← where things are, reading notes and the project map
+│   ├── _scribe_catalog.py  ← the lists of notes at session start
 │   ├── _scribe_paths.py    ← shared path resolver
 │   ├── _scribe_turns.py    ← per-session turn count
 │   ├── _scribe_worker.py   ← incremental worker: cursor, transcript extraction, verification, PID lock
 │   ├── _scribe_curator.py  ← second worker step: decides where each candidate goes
 │   ├── _scribe_records.py  ← what may be written, and how: notes, memory, changes that wait for you
 │   ├── _scribe_launch.py   ← shared detached launcher for PreCompact / SessionEnd
-│   ├── session_start.py    ← updates the turn count, shows the map, lists note titles, crash-recovery sweep
-│   ├── pre_tool_use.py     ← logs a Read of a note as a use (runs on Read only)
+│   ├── session_start.py    ← updates the turn count, shows the map and this project's notes, crash-recovery sweep
+│   ├── session_start_shared.py ← lists the shared notes
 │   ├── pre_compact.py      ← spawns the extraction worker detached (PreCompact)
 │   ├── stop.py             ← counts turns, starts the worker every 10 and after a compaction
 │   ├── session_end.py      ← spawns the extraction worker detached (SessionEnd)
 │   ├── run-hook.cmd        ← cross-platform wrapper (Windows + Unix)
 │   └── hooks.json          ← Claude Code hook registration
 ├── scripts/
-│   ├── scribe.py           ← search, garden, lint, verify, pending and decide for the skills and users
+│   ├── scribe.py           ← search, lint, verify, pending and decide for the skills and users
 │   ├── extract_worker.py   ← detached worker entrypoint (always exits 0)
 │   └── eval_search.py      ← search benchmark runner (see evals/search/README.md)
 ├── skills/
@@ -222,9 +217,7 @@ scribe/
 │   │   └── templates/
 │   │       ├── knowledge.md
 │   │       └── map.md
-│   ├── scribe-search/
-│   │   └── SKILL.md
-│   └── scribe-garden/
+│   └── scribe-search/
 │       └── SKILL.md
 ├── docs/
 │   └── ARCHITECTURE.md     ← two-layer design with lore, supersedes, source: and verify

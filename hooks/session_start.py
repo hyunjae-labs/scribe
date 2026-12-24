@@ -14,9 +14,9 @@ front-loaded every session). Within CATALOG_BUDGET characters the hook puts:
    where records outside that folder are), cut to MAP_BUDGET;
 2. one line per note of this project, newest first (see _scribe_catalog). The
    shared notes come from a hook of their own, session_start_shared.py;
-3. the changes that wait for the user's decision (each once a day), and one line
-   (once a day too) when .scribe/pending/ holds candidate notes that the background
-   worker could not settle; with SCRIBE_AUTO_NOTES=0 when it holds any.
+3. the changes that wait for the user's decision, and one line when .scribe/pending/
+   holds candidate notes that the background worker could not settle, both once a day.
+   With SCRIBE_AUTO_NOTES=0 the line comes every time it holds any.
 For crash recovery, a cursor in .scribe/cursors/ still behind an existing
 transcript gets a detached extraction worker spawned; the conversation that
 starts now is bookmarked there, so a later session finds it too.

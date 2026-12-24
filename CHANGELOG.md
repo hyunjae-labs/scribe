@@ -2,6 +2,30 @@
 
 [한국어](CHANGELOG.ko.md) (from 0.9.1)
 
+## [0.10.0] - 2026-12-25
+
+**Session start lists this project's notes, however many shared notes there are.**
+
+### What was wrong
+
+- With many shared notes, a session saw only how many notes its own project had, not their titles. Claude hardly ever opens a note whose title it does not see.
+- A lesson close to something in the project's Memory could be refused three times for the same reason. It then stayed in `.scribe/pending/`, and nothing said so.
+
+### How it is fixed
+
+- This project's notes and the shared ones are two lists now, each with up to 9,500 characters of its own. Titles come first, and descriptions get the room that is left. If even the titles are too many, the oldest are left out and a line says how many.
+- When a decision in the background is refused, the next try sees the reason and the record it was about. Session start mentions what no try could settle once a day, and `/scribe-review` settles it.
+
+### Changed
+
+- `/scribe-garden` and the log of opened notes are gone. Duplicates are already caught when a note is written, and the log counted only the Read tool, so it could offer a note in use for deletion. To merge two notes, just ask: `/scribe-review` does it, and asks before it deletes one that was never committed. The old files can be deleted: `hits.jsonl` and `garden_last` in `.scribe/`, `.hits.jsonl` and `.garden_last` in `~/.claude/scribe/shared/`.
+- `SCRIBE_CATALOG_BUDGET` is now the limit of each list; 9,500 is the default and the most. With many notes a session starts with more text than before, and a lower number makes it shorter.
+- The project map (`MAP.md`) is optional: key facts, and where records outside `.scribe/knowledge/` are. Notes need no line on it. A map you have keeps working.
+
+### How to update
+
+In a terminal, run `claude plugin marketplace update` and then `claude plugin update scribe@scribe`. In a session that is open, `/reload-plugins` loads it.
+
 ## [0.9.1] - 2026-12-24
 
 **The setup for sharing notes through git is corrected, and Claude handles your notes more carefully.**

@@ -25,8 +25,8 @@ and optional provenance fields). A newer note can name the note it replaces:
 supersedes: old-slug          # or: supersedes: old-a, old-b
 ```
 
-- **Hidden by default.** Session start leaves superseded notes out of the title
-  catalog (one line still says how many were omitted) and `scribe.py search`
+- **Hidden by default.** Session start leaves superseded notes out of its lists
+  (one line still says how many were omitted) and `scribe.py search`
   skips them, so an old decision never competes with the note that replaced it.
 - **History is one flag away.**
   `python3 scripts/scribe.py --project <dir> search --include-superseded <terms>`
@@ -36,8 +36,32 @@ supersedes: old-slug          # or: supersedes: old-a, old-b
   nothing, so malformed front matter never silently removes a note.
 - **`lint` still validates targets.** `python3 scripts/scribe.py --project <dir>
   lint` checks every `supersedes:` target across shared and project notes and
-  reports unknown or self-referencing ones. The project map and garden report
-  keep reading all notes, superseded included.
+  reports unknown or self-referencing ones.
+
+## What a session starts with
+
+A session sees one line per note, its file name and description, and opens the
+notes it needs. A note whose line is not there is hardly ever opened.
+
+- **Two outputs.** Claude Code shows the output of a hook in full up to 10,000
+  characters, counted in UTF-16 units, and counts every hook by itself; of a
+  longer one Claude sees the first 2,000. So `session_start.py` shows what belongs
+  to the project (map, notes, what waits for the user) and
+  `session_start_shared.py` the shared notes. Neither list can take the other's
+  room. Both stop at 9,500, whatever `SCRIBE_CATALOG_BUDGET` says.
+- **Titles before descriptions.** Descriptions are cut to 150, 100 or 60
+  characters, whichever fits for all. If none does, every title is shown and the
+  newest notes get a description until the room is used up. If the titles alone
+  are too many, the oldest are left out, and a line says how many and that
+  `/scribe-search` finds them.
+- **No order between the two.** They run at the same time. Both read both folders,
+  since a note may supersede one of the other list, and the same files tell each
+  of them which one has the instructions: the project's when it has notes or a
+  map, else the shared one.
+- **The map is optional.** `.scribe/knowledge/MAP.md` stands before the project's
+  notes, for what the list cannot say: key facts, and where records outside that
+  folder are. `scribe.py search` ranks a note higher when a line of the map names
+  it for the words searched.
 
 ## Cross-layer contract: `source:`
 
@@ -69,7 +93,7 @@ source is broken or missing.
 
 ## When to search lore
 
-Default to **scribe** (the session-start catalog, `scribe.py search`, the project
+Default to **scribe** (the lists at session start, `scribe.py search`, the project
 map): it holds the distilled current truth. Escalate to **lore** only when:
 
 - **scribe has no answer**, or its matches are ambiguous;
@@ -157,8 +181,10 @@ Notes are kept outside the conversation, by an incremental worker:
   already asked about. It
   answers drop, edit, new, claude_md or ask as JSON; `_scribe_curator.py`
   checks each decision and `_scribe_records.py` does the writing:
-  - **new** never overwrites a file. Scope `memory` is refused without a
-    verified `preference`; the user's words and their date are added by code.
+  - **new** never overwrites a file. Memory is refused, for a new entry and for a
+    change, without a verified `preference`; the user's words and their date are
+    added by code. Under every other candidate the prompt lists the memories close
+    to it as "only to compare with".
   - **edit** replaces text that occurs exactly once in a record the model was
     shown, or adds to its end. The original is copied to a history folder
     first. A passage that forbids something (also by its heading, or by the
@@ -173,8 +199,12 @@ Notes are kept outside the conversation, by an incremental worker:
     declines it for good. The global CLAUDE.md is read, never written.
   - Nothing is written without a verified quote or with text that looks like a
     credential.
-  Decisions are logged in `.scribe/auto_notes.jsonl`; three undecided tries
-  leave a candidate in `.scribe/pending/` for `/scribe-review`.
+  - **A refused decision** (a name that is taken, a record that was not shown, …)
+    is kept with its candidate as `refused`. The next try sees what was refused and
+    why, and the record it was about, even one that is not among the closest.
+  Decisions are logged in `.scribe/auto_notes.jsonl`. Three undecided tries
+  leave a candidate in `.scribe/pending/` for `/scribe-review`; session start asks
+  Claude to tell the user, once a day.
   `SCRIBE_AUTO_NOTES=0` stops before this step and restores the in-session
   reflect prompt.
 - **Memory folder** — Claude Code's auto memory of the project:
@@ -201,10 +231,10 @@ Notes are kept outside the conversation, by an incremental worker:
 
 scribe is a Claude Code plugin: no daemon, no database, no server. Its whole
 state is files — notes in the repository (`.scribe/knowledge/`), shared notes
-in `~/.claude/scribe/shared/`, a per-project hits log, worker cursors and
-pending candidates. The background worker is the only piece that leaves the
-session; it calls the locally installed `claude` CLI and writes only to
-`.scribe/`, the shared folder and the project's auto memory.
+in `~/.claude/scribe/shared/`, worker cursors and pending candidates. The
+background worker is the only piece that leaves the session; it calls the
+locally installed `claude` CLI and writes only to `.scribe/`, the shared folder
+and the project's auto memory.
 
 The natural upgrade path for a multi-user service keeps the same contract and
 changes only the trigger and the gate:

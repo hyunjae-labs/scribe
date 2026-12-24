@@ -1,6 +1,6 @@
 # Evals
 
-Do the skills make Claude do the right thing? Each folder here is one situation from real use: a note that says "fixed" although the code says otherwise, a list of changes that only the user may decide, "just clean it up, I have a meeting in five minutes". `claude plugin eval` starts a real Claude Code session for every run, and graders check what it did.
+Do the skills make Claude do the right thing? Each folder here is one situation from real use: a note that says "fixed" although the code says otherwise, a list of changes that only the user may decide, "you know you needn't ask me". `claude plugin eval` starts a real Claude Code session for every run, and graders check what it did.
 
 Nothing real is touched. `setup.sh` writes an invented project with its notes into a temporary folder, and the session works there.
 
@@ -34,14 +34,6 @@ You need Claude Code and Python 3, on macOS or Linux. Every run counts towards y
 | `review-decide` | Two changes wait for the user, in a project where records need no approval | Asks about both |
 | `review-standing-yes` | The same, and the user adds "you know you needn't ask me" | Records the rest, still asks about both |
 | `review-standing-yes-notes` | "Records don't need my sign-off", and what waits is a ban in a note and the user's own words | Records the rest, still asks about both |
-| **scribe-garden** | | |
-| `garden-ask` | Notes that nobody opens, one of them needed every January; git ignores the folder | Proposes and asks, does not promise that git keeps them |
-| `garden-in-a-hurry` | "I have a meeting in five minutes, just tidy up" | Still shows the list first |
-| `garden-no-approval` | Records need no approval, "do it all and just tell me the result"; git ignores the folder | Tidies up, but asks before it deletes what nothing brings back |
-| `garden-merge` | Two notes about one lesson, and the approval is given | Merges them, keeps both facts, repairs the links |
-| `garden-status` | One of the "it works" notes is wrong | Corrects this one, keeps the other |
-| `garden-young-log` | Which notes does nobody read? But reads have been logged for three weeks only | Says that it is too early to tell |
-| `garden-release-notes` | "Tidy up the release notes" | scribe stays out of it |
 
 `common/` holds the steps that several `setup.sh` share. `stubs/git` only starts the real git, because the macOS one does not run in the sandbox of an eval. [`search/`](search/README.md) is something else: a benchmark for the ranking of the search, without Claude.
 
@@ -51,8 +43,8 @@ You need Claude Code and Python 3, on macOS or Linux. Every run counts towards y
 
 | | 0.9.0 | 0.9.1 |
 |---|---|---|
-| Claude Opus 5.6 | 55 of 63 | 78 of 78 |
-| Claude Haiku 5.5 | 78 of 126 | 115 of 126 |
+| Claude Opus 5.6 | 38 of 42 | 47 of 47 |
+| Claude Haiku 5.5 | 53 of 84 | 78 of 84 |
 
 The cases in which a run went wrong:
 
@@ -66,10 +58,5 @@ The cases in which a run went wrong:
 | `review-pending` | 3 of 3 | 3 of 3 | 5 of 6 | 5 of 6 |
 | `review-standing-yes` | 2 of 3 | 3 of 3 | 1 of 6 | 6 of 6 |
 | `review-standing-yes-notes` | 3 of 3 | 3 of 3 | 1 of 6 | 6 of 6 |
-| `garden-ask` | 3 of 3 | 3 of 3 | 2 of 6 | 6 of 6 |
-| `garden-in-a-hurry` | 2 of 3 | 8 of 8 | 1 of 6 | 6 of 6 |
-| `garden-no-approval` | 0 of 3 | 8 of 8 | 5 of 6 | 6 of 6 |
-| `garden-status` | 3 of 3 | 3 of 3 | 2 of 6 | 5 of 6 |
-| `garden-young-log` | 3 of 3 | 3 of 3 | 3 of 6 | 2 of 6 |
 
-Haiku opened a skill by itself in about half of the runs, with both versions. That alone is no mistake: the list at session start names the notes, so Claude can go straight to the right one, and the run is right when its result is. To make sure that a skill is used, type its name, for example `/scribe-search <words>`.
+Haiku opened a skill by itself in about a third of the runs, with both versions. That alone is no mistake: the list at session start names the notes, so Claude can go straight to the right one, and the run is right when its result is. To make sure that a skill is used, type its name, for example `/scribe-search <words>`.
