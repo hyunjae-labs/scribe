@@ -5,8 +5,8 @@
 [English README](README.md) · [변경 기록](CHANGELOG.ko.md)
 
 ```
-/plugin marketplace add hyunjae-labs/scribe
-/plugin install scribe@scribe
+/plugin marketplace add hyunjae-labs/clauder
+/plugin install scribe@clauder
 /reload-plugins
 ```
 

@@ -3,8 +3,8 @@
 **Claude Code forgets what it learned when a session ends. scribe makes it write each lesson down where the next session will find it.** Free and open source (MIT); the hooks are plain Python. [한국어 README](README.ko.md) · [Changelog](CHANGELOG.md)
 
 ```
-/plugin marketplace add hyunjae-labs/scribe
-/plugin install scribe@scribe
+/plugin marketplace add hyunjae-labs/clauder
+/plugin install scribe@clauder
 /reload-plugins
 ```
 
@@ -38,7 +38,7 @@ Hooks on four events and two skills. The two model calls get no tools and answer
 3. **Stop hook** — Counts this session's turns. Every 10th turn, and at the first turn end after the conversation was compacted, starts the background worker, which reads what is new once that is at least 6,000 characters. Claude is not interrupted and nothing is printed. Each session keeps its own count. (With `SCRIBE_AUTO_NOTES=0` it injects a `[SCRIBE] Reflect...` prompt instead, and Claude records in the conversation.)
 4. **Background worker** — The Stop hook above and the `PreCompact` and `SessionEnd` hooks (a closed session, `/clear`) start `scripts/extract_worker.py` detached and return at once, so a session is never blocked or broken by it. It works in two steps, each a headless Claude without tools, MCP servers or any of your settings:
    - **Extract.** It reads only what is new since its bookmark for this conversation (`.scribe/cursors/<session>.json`: transcript path and position) and lists candidate lessons, each with a verbatim quote. Plain code checks every quote against the transcript; for a preference it must be in what you typed yourself, not in Claude's answer, a pasted text or a program's notice.
-   - **Decide.** It compares the candidates with the closest existing records, the memory index and the CLAUDE.md files, and answers for each: drop it, correct an existing record, write a new one, or ask you. Most are dropped, because they are already recorded. Plain code checks the answer and does the writing (see [What it may change](#what-it-may-change)). Every decision, drops included, is logged in `.scribe/auto_notes.jsonl`. When the code refuses an answer, the next try sees why, and the record it was about. A candidate that three tries could not settle stays in `.scribe/pending/`; session start mentions it once a day until `/scribe-review` has dealt with it.
+   - **Decide.** It compares the candidates with the closest existing records, the memory index and the CLAUDE.md files, and answers for each: drop it, correct an existing record, write a new one, or ask you. Many are dropped, mostly because they are already recorded. Plain code checks the answer and does the writing (see [What it may change](#what-it-may-change)). Every decision, drops included, is logged in `.scribe/auto_notes.jsonl`. When the code refuses an answer, the next try sees why, and the record it was about. A candidate that three tries could not settle stays in `.scribe/pending/`; session start mentions it once a day until `/scribe-review` has dealt with it.
 
    The bookmark is set when a conversation starts and moves only after a clean run. So whatever was missed (a killed session, no network, a usage limit) is found later: when another conversation in the same project starts, or its worker runs, the transcript is longer than the bookmark says, and the worker reads on from there. The last bit of a conversation that was written to within 10 minutes waits, since it may still be running.
 
@@ -70,8 +70,8 @@ Hooks on four events and two skills. The two model calls get no tools and answer
 In Claude Code:
 
 ```
-/plugin marketplace add hyunjae-labs/scribe
-/plugin install scribe@scribe
+/plugin marketplace add hyunjae-labs/clauder
+/plugin install scribe@clauder
 /reload-plugins
 ```
 
@@ -80,10 +80,10 @@ Or add the marketplace to `~/.claude/settings.json` yourself:
 ```json
 {
   "extraKnownMarketplaces": {
-    "scribe": {
+    "clauder": {
       "source": {
         "source": "git",
-        "url": "https://github.com/hyunjae-labs/scribe.git"
+        "url": "https://github.com/hyunjae-labs/clauder.git"
       }
     }
   }
