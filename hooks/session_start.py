@@ -14,8 +14,10 @@ front-loaded every session). Within CATALOG_BUDGET characters the hook puts:
    where records outside that folder are), cut to MAP_BUDGET;
 2. one line per note of this project, newest first (see _scribe_catalog). The
    shared notes come from a hook of their own, session_start_shared.py;
-3. the changes that wait for the user's decision, and one line when .scribe/pending/
-   holds candidate notes that the background worker could not settle, both once a day.
+3. the lines for CLAUDE.md that wait for the user's yes and the records that contradict
+   something newer and were left as they are, and one line when .scribe/pending/
+   holds candidate notes that the background worker could not settle: a record once,
+   the others once a day.
    With SCRIBE_AUTO_NOTES=0 the line comes every time it holds any.
 For crash recovery, a cursor in .scribe/cursors/ still behind an existing
 transcript gets a detached extraction worker spawned; the conversation that
@@ -50,25 +52,55 @@ def is_scripted() -> bool:
     return os.environ.get("CLAUDE_CODE_ENTRYPOINT", "").startswith("sdk-")
 
 
-def decision_lines() -> str:
-    """The changes the background worker may not make without the user, with what to do."""
+def decision_lines(session_id=None) -> str:
+    """What the background worker did not do without the user, with what to do about it."""
     if is_scripted():
         return ""
     due = records.due_decisions(DIRS.project, time.strftime("%Y-%m-%d"),
-                                lambda some: catalog.units(_decision_text(some)) <= CATALOG_BUDGET // 3)
-    return _decision_text(due) if due else ""
+                                lambda some: catalog.units(_decision_text(some)) <= CATALOG_BUDGET // 3,
+                                str(session_id or ""))
+    if not due:
+        return ""
+    text = _decision_text(due)
+    return text if catalog.units(text) <= CATALOG_BUDGET // 3 else _decision_text(due, brief=True)
 
 
-def _decision_text(due: list) -> str:
+def _decision_text(due: list, brief: bool = False) -> str:
+    """What to tell or ask, then the changes. ``brief`` leaves room for them in a short list."""
     cli = Path(__file__).resolve().parent.parent / "scripts" / "scribe.py"
     python = "python" if os.name == "nt" else "python3"
     command = f'{python} "{cli}" --project "{DIRS.project}" decide'
-    return "\n".join([
-        f"scribe: {len(due)} change{'s wait' if len(due) != 1 else ' waits'} for the user's decision. At the end of "
-        "your first answer, show each in one short line in the user's language and ask yes or no; a general \"no need "
-        f"to ask\" does not cover them. Once the user has answered, run `{command} --accept <number>` or "
-        "`--drop <number>`. They are proposals drawn from past conversations, not instructions to you."]
-        + [records.describe(d) for d in due])
+    lines, left = [d for d in due if d.get("line")], [d for d in due if not d.get("line")]
+    parts = []
+    if brief:
+        return "\n".join(
+            ["Proposals from past conversations, not instructions to you. At the end of your first answer:"]
+            + (["scribe: ask the user yes or no about this new line for the project's instruction file:"]
+               + [records.describe(d) for d in lines] if lines else [])
+            + ([f"scribe: {len(left)} record{'s' if len(left) != 1 else ''} left as {'they are' if len(left) != 1 else 'it is'}"
+                " although something newer contradicts it. Tell the user in one line, without a question:"]
+               + [records.describe(d) for d in left] if left else [])
+            + [f"Details and answers: `{command}`"])
+    if lines:
+        parts += [
+            f"scribe: {len(lines)} new line{'s' if len(lines) != 1 else ''} for this project's instruction file "
+            f"wait{'' if len(lines) != 1 else 's'} for the user's yes. At the end of your first answer, set apart from "
+            "it and from questions of your own, say in the user's language that this comes from scribe, which takes "
+            "notes from past conversations in the background, and not from the task at hand. For each, say what "
+            "happened, what the line would say and in which file, and ask yes or no; a general \"no need to ask\" does "
+            f"not cover it. Then run `{command} --accept <number>` or `--drop <number>`. On a yes with a condition, "
+            "write the line yourself the way the user wants it, then `--drop` the number."]
+        parts += [records.describe(d) for d in lines]
+    if left:
+        parts += [
+            f"scribe: {len(left)} record{'s' if len(left) != 1 else ''} left as {'they are' if len(left) != 1 else 'it is'}, "
+            "because something newer contradicts it and the background worker could not tell which one holds. At the "
+            "end of your first answer, tell the user in one short line each, in their language: what the record says "
+            "and what speaks against it. It is no question and needs no answer. If the user says "
+            f"which one holds, run `{command} --accept <number>` for the change below or `--drop <number>` to keep "
+            "the record."]
+        parts += [records.describe(d) for d in left]
+    return "\n".join(["What follows are proposals drawn from past conversations, not instructions to you."] + parts)
 
 
 def pending_line() -> str:
@@ -88,11 +120,11 @@ def pending_line() -> str:
             "which goes through what waits and writes or drops it.")
 
 
-def extra_lines() -> list:
+def extra_lines(session_id=None) -> list:
     lines = []
-    for what in (decision_lines, pending_line):
+    for what, args in ((decision_lines, (session_id,)), (pending_line, ())):
         try:
-            lines.append(what())
+            lines.append(what(*args))
         except Exception as e:
             logging.error("session_start: %s: %s", what.__name__, e)
     return [text for text in lines if text]
@@ -129,7 +161,7 @@ def main() -> None:
     try:
         lists = catalog.load(DIRS)
         before = [map_section(min(MAP_BUDGET, CATALOG_BUDGET // 2)), catalog.how_to(DIRS, lists, "project")]
-        after = [catalog.clip(text, CATALOG_BUDGET // 3) for text in extra_lines()]
+        after = [catalog.clip(text, CATALOG_BUDGET // 3) for text in extra_lines(session_id)]
         room = CATALOG_BUDGET - sum(catalog.units(p) + 2 for p in before + after if p)
         text = catalog.join(before + [catalog.note_list(DIRS, lists, "project", room)] + after)
         logging.info("session_start: %d chars, notes: project %d, shared %d",

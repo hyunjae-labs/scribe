@@ -1243,7 +1243,7 @@ class Curator(WorkerBase):
                               {"items": [2], "action": "edit", "record": "shared/systemd-symlink-restart",
                                "add": "A reload is not enough."},
                               {"items": [3], "action": "drop", "reason": "trivia"}])
-        self.assertEqual(counts, {"new": 2, "edit": 1, "ask": 0, "drop": 1})
+        self.assertEqual(counts, {"new": 2, "edit": 1, "ask": 0, "leave": 0, "drop": 1})
         self.assertEqual(self.prompts[0][1], "sonnet")
         self.assertIn("Old.", self.prompts[0][0])  # the close note is shown in full
         text = (self.scribe / "knowledge" / "deploy-gate.md").read_text(encoding="utf-8")
@@ -1291,7 +1291,7 @@ class Curator(WorkerBase):
 
     def test_no_verified_evidence_is_never_written(self):
         self.pend({"name": "one", "evidence_verified": False})
-        self.assertEqual(self.curate([dict(self.NEW, items=[1])]), {"new": 0, "edit": 0, "ask": 0, "drop": 1})
+        self.assertEqual(self.curate([dict(self.NEW, items=[1])]), {"new": 0, "edit": 0, "ask": 0, "leave": 0, "drop": 1})
         self.assertFalse((self.scribe / "knowledge").exists())
 
     def test_runner_failure_keeps_candidates_untouched(self):

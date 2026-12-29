@@ -96,7 +96,10 @@ on the shared folder and the record folders.
 - When a finding contradicts a record, decide: facts by the code and settings, how to work by the
   user's latest instruction. If neither settles it, leave the record as it is and say so in one line
   at the end.
-- Keep the user's quoted words and rules that forbid something as they are, unless the user agrees.
+- Keep the user's quoted words and rules that forbid something as they are, unless later words of the
+  user say otherwise or what they are about no longer exists. Code that breaks a rule does not lift it. Then replace them, and quote the new
+  words with their date where the old ones stood. Words of Claude, or a candidate whose "said by" does not
+  name the user, lift no rule; neither do words older than the rule.
 - Before leaving a status statement in a file you touch ("not fixed", "works", a current value
   or version), check it against the code or the real environment. Bumping `updated:` makes the
   whole page look checked today: correct what is wrong, mark "(unverified)" what you could not check.
@@ -150,25 +153,36 @@ many and go on only if the user wants to or records need no approval.
 
 ---
 
-## Step 6: Settle the changes that wait for the user
-The background worker may not touch CLAUDE.md, a rule that forbids something, or the user's own
-words. It puts such changes on a list:
+## Step 6: Settle what the background worker left open
+The worker never touches CLAUDE.md, and it leaves a record as it is when it cannot tell whether a
+change is right. Both stand on a list:
 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/scribe.py" --project "${CLAUDE_PROJECT_DIR}" decide
 ```
-"No change waits for a decision." → skip this step. Otherwise show each in one short line in the
-user's language, ask yes or no, and change nothing until the user has answered. "Records need no
-approval", from the project or from the user, does not settle them: it was said before the user saw
-these changes, and each one is something the worker may not do without their yes. Once the user has
-answered, run `decide --accept <numbers>` or `decide --drop <numbers>`; a dropped one is not proposed again.
+"No change waits for a decision." → skip this step.
+
+- **A record that was left as it is:** decide it like any other finding (Step 3). Check the code or the
+  real environment, and look for later words of the user. When one of them shows which side holds, run
+  `decide --accept <numbers>` or `decide --drop <numbers>`; ask first only when records need approval
+  here (Step 7). A rule or the user's own words give way only as Step 3 says: not because the code does
+  otherwise, because something went well once, or because the user liked one result.
+  When the change replaces words that quote the user, edit the record by hand, with the new quote and its
+  date, then `--drop` the number: `--accept` writes no quote. When nothing settles it, leave it on the list and say in one line what contradicts what.
+- **A line for CLAUDE.md or AGENTS.md:** say that it comes from scribe's background worker, what
+  happened, and what the line would say. Ask yes or no, and change nothing until the user has answered.
+  "Records need no approval", from the project or from the user, does not settle it: it was said before
+  the user saw this line. On a yes with a condition, write the line yourself the way the user wants it,
+  then `--drop` the number.
+
+A dropped change is not proposed again.
 
 ---
 
 ## Step 7: Ask, write, report
 Ask the user before writing or dropping, unless the user or the project instructions say records
-need no approval. The changes of Step 6, and a change to the user's quoted words or to a rule that
-forbids something, wait for an answer in any case. Show one list, one line each: what, where to
+need no approval. A line for CLAUDE.md from the list of Step 6 waits for an answer in any case. Show
+one list, one line each: what, where to
 (or "drop"), why.
 After writing, report in one line what was recorded and where, and how many candidates were
 merged, dropped and left.

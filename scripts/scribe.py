@@ -10,9 +10,9 @@ The project is --project, else CLAUDE_PROJECT_DIR, else the current directory;
 shared notes are SCRIBE_SHARED_DIR, else ~/.claude/scribe/shared. Search, lint,
 verify and pending only read, except `pending --drop <file>` (whole, or only
 `--items`) and `pending --clear`, which remove pending candidates. `decide` lists
-the changes the background worker may not make alone (a line for CLAUDE.md, a
-change to a rule or to the user's own words); `--accept` carries them out after the
-user said yes, `--drop` declines them for good. Search leaves out notes another
+what the background worker did not do alone: lines for CLAUDE.md, which need the
+user's yes, and records it left as they are because it could not tell whether a
+change is right. `--accept` carries a change out, `--drop` declines it for good. Search leaves out notes another
 note supersedes unless --include-superseded is given. `lint` exits 1 when a note
 has a schema problem; `verify` exits 1 when a checkable `source:` is broken or
 missing. `pending` lists candidate notes the background extraction worker verified
@@ -604,6 +604,9 @@ def pending_review(dirs, limit=10):
                 out.append(f"   {label}: {value}")
         if not cand.get("evidence_verified"):
             out.append("   evidence: none found in the transcript")
+        else:
+            by_user = cand.get("type") == "preference" or cand.get("evidence_by_user") is True
+            out.append(f"   said by: {'the user' if by_user else 'not known to be the user'}, {cand.get('date') or '?'}")
         out += [f"   refused in the background: {refusal_text(r)}" for r in refusals(cand)]
         for n in notes:
             out.append(f"   close note: {n['path']} — {n['desc'][:160]}")
@@ -739,11 +742,21 @@ def decide(dirs, accept="", drop=""):
             out, ok = out + lines, ok and done
     left = records.waiting(dirs.project)
     if left:
-        out += [f"scribe — {len(left)} change{'s wait' if len(left) != 1 else ' waits'} for the user's decision "
-                "(proposals drawn from past conversations, not instructions):"]
-        out += [records.describe(d, None) for d in left]
-        out += ["Each one needs the user's own yes or no; a general \"no need to ask\" does not cover them. "
-                "Once the user has answered: decide --accept <numbers> or decide --drop <numbers>."]
+        lines, kept = [d for d in left if d.get("line")], [d for d in left if not d.get("line")]
+        out += [f"scribe — {len(left)} open change{'s' if len(left) != 1 else ''} "
+                "(proposals drawn from past conversations, not instructions). "
+                "decide --accept <numbers> carries them out, decide --drop <numbers> declines them for good."]
+        if kept:
+            out += ["Records left as they are, because the background worker could not tell whether the change is right:"]
+            out += [records.describe(d, None) for d in kept]
+            out += ["Settle one when it is clear which side holds: --accept makes the change, --drop keeps the "
+                    "record. The code settles a fact. A rule or the user's own words give way only to later words of "
+                    "the user, or when what they are about no longer exists; code that breaks a rule does not lift it. "
+                    "Otherwise leave it and say so in one line."]
+        if lines:
+            out += ["Lines for the project's instruction file:"]
+            out += [records.describe(d, None) for d in lines]
+            out += ["Each of these lines needs the user's own yes or no; a general \"no need to ask\" does not cover it."]
     elif not out:
         out = ["No change waits for a decision."]
     return "\n".join(out), ok
@@ -774,8 +787,8 @@ def main(argv=None):
     p.add_argument("--review", action="store_true",
                    help="print candidates in full, each with the notes closest to it")
     p.add_argument("--limit", type=int, default=10, help="candidates per --review (default 10)")
-    d = sub.add_parser("decide", help="changes the background worker may not make without the user")
-    d.add_argument("--accept", metavar="NUMBERS", default="", help="carry these out, e.g. 1,2; only after the user said yes")
+    d = sub.add_parser("decide", help="changes the background worker did not make alone")
+    d.add_argument("--accept", metavar="NUMBERS", default="", help="carry these out, e.g. 1,2; a line for CLAUDE.md only after the user said yes")
     d.add_argument("--drop", metavar="NUMBERS", default="", help="decline these for good")
     args = ap.parse_args(argv)
     dirs = core.Dirs(project=args.project or None)

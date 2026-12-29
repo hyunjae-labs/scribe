@@ -183,8 +183,8 @@ Notes are kept outside the conversation, by an incremental worker:
   `SCRIBE_CURATOR_MODEL` (default `sonnet`), again without tools, together with
   the closest notes and memory files (superseded ones left out), the memory
   index, the CLAUDE.md files sessions already read, and the changes the user was
-  already asked about. It
-  answers drop, edit, new, claude_md or ask as JSON; `_scribe_curator.py`
+  already heard of. It
+  answers drop, edit, new, claude_md or leave as JSON; `_scribe_curator.py`
   checks each decision and `_scribe_records.py` does the writing:
   - **new** never overwrites a file. Memory is refused, for a new entry and for a
     change, without a verified `preference`; the user's words and their date are
@@ -194,14 +194,24 @@ Notes are kept outside the conversation, by an incremental worker:
     shown, or adds to its end. The original is copied to a history folder
     first. A passage that forbids something (also by its heading, or by the
     "Never:" its list stands under) or quotes the user must come out unchanged
-    and in its place, no new text may come to stand under such a heading, and a change of more than 200 characters may not take more
-    than half of the text; otherwise it waits for the user. The check knows the
+    and in its place, and a change of more than 200 characters may not take more
+    than half of the text. The exception is a contradiction that the user settled:
+    the answer names each passage that goes, whole, under `overrides`, with the
+    candidate that lifts it; that candidate has a quote the user typed
+    (`evidence_by_user`, set by code), and the quote is no older than the one in the
+    passage, or else than the oldest kept version of the record that has the passage. A passage that is not named
+    is refused, so that no rule goes by accident; the same holds for a description
+    that is a rule. Without newer words of the user the record stays, as with **leave**. New text that would come to stand under a heading
+    that forbids something is refused: it belongs elsewhere. The check knows the
     usual wordings, most of them in English, Korean, Japanese and Chinese; the
     prompt asks for the same in any language.
-  - **claude_md** and **ask** only put a change on the list in
-    `.scribe/decisions.json`. Session start shows each once a day for up to
-    seven days (not in headless runs); `scribe.py decide` carries it out or
-    declines it for good. The global CLAUDE.md is read, never written.
+  - **claude_md** and **leave** only put a change on the list in
+    `.scribe/decisions.json`. Session start asks about a line for CLAUDE.md once
+    a day for up to seven days, and tells of a record that was left as it is until
+    one session with it has got to an answer (`Stop`), without a question (neither
+    in headless runs). A left change goes off the list when a later edit of the
+    record makes it moot; `scribe.py decide` carries a
+    change out or declines it for good. The global CLAUDE.md is read, never written.
   - Nothing is written without a verified quote or with text that looks like a
     credential.
   - **A refused decision** (a name that is taken, a record that was not shown, …)

@@ -16,6 +16,7 @@ import sys
 from datetime import date
 import _scribe_core as core
 import _scribe_curator as curator
+import _scribe_records as records
 import _scribe_turns as turns
 import _scribe_worker as worker
 from _scribe_paths import PROJECT_ROOT, ROOT, TURNS_DIR, KNOWLEDGE_DIR, SHARED_DIR, start_logging
@@ -119,6 +120,10 @@ def main() -> None:
         worker.bookmark(PROJECT_ROOT, sid, data.get("transcript_path"))
     except Exception as e:
         logging.error("stop hook: session=%s bookmark failed: %s", label, e)
+    try:  # what session start gave Claude to tell has been told
+        records.told(PROJECT_ROOT, str(sid or ""), date.today().isoformat())
+    except Exception as e:
+        logging.error("stop hook: session=%s list of open changes failed: %s", label, e)
     try:
         state = turns.load(TURNS_DIR, sid)
         state["count"] += 1
