@@ -54,9 +54,12 @@ def decision_lines() -> str:
     """The changes the background worker may not make without the user, with what to do."""
     if is_scripted():
         return ""
-    due = records.due_decisions(DIRS.project, time.strftime("%Y-%m-%d"))
-    if not due:
-        return ""
+    due = records.due_decisions(DIRS.project, time.strftime("%Y-%m-%d"),
+                                lambda some: catalog.units(_decision_text(some)) <= CATALOG_BUDGET // 3)
+    return _decision_text(due) if due else ""
+
+
+def _decision_text(due: list) -> str:
     cli = Path(__file__).resolve().parent.parent / "scripts" / "scribe.py"
     python = "python" if os.name == "nt" else "python3"
     command = f'{python} "{cli}" --project "{DIRS.project}" decide'

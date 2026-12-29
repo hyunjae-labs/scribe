@@ -49,6 +49,14 @@ def _under(path, base):
         return False
 
 
+def own_file(path):
+    """A path in .scribe/ that is about to be appended to. A link there may have come with a
+    repository and can point at any file of the user, so it goes, and its target stays."""
+    if os.path.islink(path):
+        os.remove(path)
+    return path
+
+
 def hook_input():
     """The JSON object Claude Code hands a hook, UTF-8 on every platform. Raises
     ValueError on broken JSON."""
@@ -120,7 +128,7 @@ def parse(text):
 
 
 def read_note(path):
-    with open(path, encoding="utf-8") as f:
+    with open(path, encoding="utf-8-sig") as f:  # some Windows editors put a byte order mark first
         return parse(f.read())
 
 
@@ -149,16 +157,17 @@ def read_map(project):
 
 def supersedes_targets(meta):
     """The note slugs a note's `supersedes:` field names: one slug, a
-    comma-separated list, or [a, b]. Blank entries and backticks are dropped."""
+    comma-separated list, or [a, b]. Blank entries, quotes and backticks are dropped."""
     raw = str(meta.get("supersedes") or "").strip()
     if raw.startswith("[") and raw.endswith("]"):
         raw = raw[1:-1]
-    targets = [t.strip().strip("`").strip() for t in raw.split(",")]
+    targets = [t.strip().strip("`\"'").strip() for t in raw.split(",")]
     return [t for t in targets if t]
 
 
-def superseded_slugs(notes):
-    """Stems of notes that another note supersedes, so callers can hide them.
+def superseded(notes):
+    """The indexes of the notes that another note supersedes, so callers can hide them.
+    Not their stems: a note of the other scope may have the same one.
 
     Each note is a dict with `stem`, `name` and `meta`. A target is hidden when
     it is reachable through `supersedes:` from a note that nothing supersedes,
@@ -191,4 +200,4 @@ def superseded_slugs(notes):
             if j not in hidden:
                 hidden.add(j)
                 stack.append(j)
-    return {notes[i]["stem"] for i in hidden}
+    return hidden

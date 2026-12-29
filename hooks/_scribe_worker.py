@@ -51,6 +51,7 @@ LOCK_WAIT_SECONDS = 3      # for a lock that is held: a later trigger does the r
 LAST_WAIT_SECONDS = 900    # ... except after a session's end or compaction, when none may come
 MAX_TURN_CHARS = 4000      # cap for one turn's text
 MIN_PREFERENCE_QUOTE = 4   # characters; "ok" backs no preference
+MIN_QUOTE = 8              # of other types, a non-ASCII one counting as two; "the" stands in every conversation
 MIN_NEW_CHARS = 6000       # new text a running conversation needs before a model reads it
 RUNNING_SECONDS = 600      # a conversation written to this recently counts as running
 MET_LATE_SECONDS = 86400   # of a conversation met in the middle, this much before is read too
@@ -90,7 +91,7 @@ def log_event(project, message):
     path = os.path.join(str(project), ".scribe", "hook.log")
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "a", encoding="utf-8") as f:
+        with open(core.own_file(path), "a", encoding="utf-8") as f:
             f.write("%s %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), message))
     except OSError:
         pass
@@ -233,6 +234,33 @@ def is_own_transcript(transcript_path):
         return False
 
 
+def _seen_file():
+    return os.path.join(core.config_dir(), "scribe", "transcripts.txt")
+
+
+def is_remembered(transcript_path):
+    """Whether remember_transcript was called for this path."""
+    try:
+        with open(_seen_file(), encoding="utf-8") as f:
+            return bool(transcript_path) and str(transcript_path) in f.read().splitlines()
+    except (OSError, ValueError):
+        return False
+
+
+def remember_transcript(transcript_path):
+    """Note down one of Claude Code's own transcripts. Claude Code deletes old ones, and what was
+    drawn from them must still count then. The list is outside of every project: a mark in
+    .scribe/, or a path that only looks right, could have come with a repository."""
+    if is_remembered(transcript_path):
+        return
+    try:
+        os.makedirs(os.path.dirname(_seen_file()), exist_ok=True)
+        with open(_seen_file(), "a", encoding="utf-8") as f:
+            f.write("%s\n" % transcript_path)
+    except (OSError, ValueError):
+        pass
+
+
 def is_running(transcript_path):
     try:
         return time.time() - os.path.getmtime(transcript_path) < RUNNING_SECONDS
@@ -276,9 +304,14 @@ _BLOCKS = ("system-reminder|user-prompt-submit-hook|task-notification|teammate-m
            "|local-command-caveat|local-command-stdout|local-command-stderr|bash-stdout|bash-stderr"
            "|ide_opened_file|ide_selection|ide_diagnostics")
 _CUT = "[…]"
+# A tag in the middle of a line that a space, a mark or a non-ASCII letter follows, and that is
+# not closed before the next one of its kind: the user writes about the tag.
+_MENTION = (r"(?:(?<=\S )|(?<=[`'\"(]))<(?P<named>%s)\b[^>]*>(?=[ `'\",.;:!?)]|[^\x00-\x7f])"
+            r"(?!(?:(?!<(?P=named)\b).)*</(?P=named)>)" % _BLOCKS)
 _NOT_TYPED = re.compile(
     r"<(?P<paste>pasted_content id=\"[^\">]*\")>.*?(?:</(?P=paste)>|\Z)"
-    r"|<(?P<tag>%s)\b[^>]*>.*?(?:</(?P=tag)>|\Z)|\[Request interrupted by user[^\]]*\]" % _BLOCKS, re.S)
+    r"|(?!" + _MENTION + r")"
+    r"<(?P<tag>%s)\b[^>]*>.*?(?:</(?P=tag)>|\Z)|\[Request interrupted by user[^\]]*\]" % _BLOCKS, re.S)
 
 
 def _from_a_person(event):
@@ -292,6 +325,35 @@ def _from_a_person(event):
     return kind == "human" if kind else event.get("promptSource") not in ("sdk", "system")
 
 
+def _queued(event):
+    """What the user typed while Claude was at work, as an ordinary user event, or None. Claude
+    Code stores it as an attachment; the same kind also brings notices, so it must say that a
+    person wrote it."""
+    a = event.get("attachment")
+    if not isinstance(a, dict) or a.get("type") != "queued_command":
+        return None
+    marks = {k: a[k] for k in ("origin", "hostSaysNotTyped", "textNotTyped", "promptSource", "isMeta") if k in a}
+    event = dict(event, type="user", message={"content": a.get("prompt")}, **marks)
+    origin = event.get("origin")
+    return event if (origin.get("kind") if isinstance(origin, dict) else origin) == "human" else None
+
+
+def _is_repeat(event, new_turns, turns, queued):
+    """Whether a queued message is there as an ordinary user turn too, before or after.
+    ``queued`` holds the ones that wait for their other turn."""
+    said = own_words(new_turns)
+    if not said or not said[0]:
+        return False
+    if event.get("type") == "attachment":
+        if said[0] in own_words(turns):
+            return True
+        queued.append(said[0])
+    elif said[0] in queued:
+        queued.remove(said[0])
+        return True
+    return False
+
+
 def extract_turns(event):
     """[(role, text)] from one parsed transcript JSONL event; role is user,
     assistant, or automatic for a user turn that a program wrote.
@@ -303,6 +365,10 @@ def extract_turns(event):
     """
     if not isinstance(event, dict) or any(event.get(k) for k in ("isMeta", "isCompactSummary", "isSidechain")):
         return []
+    if event.get("type") == "attachment":
+        event = _queued(event)
+        if event is None or event.get("isMeta"):
+            return []
     role = event.get("type")
     if role not in ("user", "assistant"):
         return []
@@ -403,7 +469,7 @@ def read_new_turns(transcript_path, offset, max_chars=MAX_TEXT_CHARS,
         return {"ok": False, "reset": False, "new_offset": offset, "turns": [], "dates": [],
                 "text": "", "lines": 0}
     reset = False
-    turns, dates = [], []
+    turns, dates, queued = [], [], []
     chars = 0
     lines_used = 0
     with f:
@@ -430,6 +496,8 @@ def read_new_turns(transcript_path, offset, max_chars=MAX_TEXT_CHARS,
             except (ValueError, RecursionError):
                 event = None
             new_turns = extract_turns(event)
+            if new_turns and _is_repeat(event, new_turns, turns, queued):
+                new_turns = []
             add = sum(len(role) + len(text) + 2 for role, text in new_turns)
             if turns and chars + add > max_chars:
                 break  # char cap: leave this line for the next run
@@ -541,8 +609,8 @@ def verify_candidate(cand, slice_norm, project, lore_db=None, own=()):
     - name must be non-empty;
     - a non-empty evidence_quote must be a literal substring of the extracted
       transcript slice (whitespace-normalised only), else the candidate is
-      rejected as fabricated. An empty quote is kept but marked
-      evidence_verified: false;
+      rejected as fabricated. An empty quote, or one too short to show anything
+      (MIN_QUOTE), is kept but marked evidence_verified: false;
     - a preference needs a quote from ``own``, what the user typed: a program's
       notice, pasted text or the agent's own words never become a wish of the user;
     - a source: that scribe.py verify would call broken is left out; the quote
@@ -559,7 +627,7 @@ def verify_candidate(cand, slice_norm, project, lore_db=None, own=()):
         q = _norm_ws(quote)
         if not q or q not in slice_norm:
             return None, "evidence_quote not found in transcript"
-        verified = True
+        verified = record["type"] == "preference" or len(q) + sum(not c.isascii() for c in q) >= MIN_QUOTE
     if record["type"] == "preference" and (len(_norm_ws(quote)) < MIN_PREFERENCE_QUOTE
                                            or not any(_norm_ws(quote) in words for words in own)):
         return None, "preference without the user's own words"
@@ -696,6 +764,21 @@ def refresh_lock(lock_path):
 
 def lock_file(project):
     return os.path.join(str(project), ".scribe", "worker.lock")
+
+
+def pending_lock(project):
+    """Held for the moment a file in .scribe/pending/ is rewritten."""
+    return os.path.join(str(project), ".scribe", "pending.lock")
+
+
+def wait_lock(lock_path, seconds=5):
+    """acquire_lock for a lock that is only ever held for a moment."""
+    deadline = time.time() + seconds
+    while not acquire_lock(lock_path):
+        if time.time() > deadline:
+            return False
+        time.sleep(0.05)
+    return True
 
 
 def acquire_lock(lock_path):
@@ -901,6 +984,8 @@ def _process_slice(project, sid, tpath, runner, model, wait=False):
         return failed("bad_answer", "unusable answer: %s" % e, MAX_TIMEOUTS // MAX_BAD_ANSWERS)
     saved = None
     if accepted:
+        if is_own_transcript(tpath):
+            remember_transcript(tpath)
         saved = save_pending(pending, sid, tpath, chosen_model, accepted)
     save_cursor(cursors_dir, sid, tpath, read["new_offset"])
     log_event(project, "worker: session=%s %d line(s) -> accepted %d, rejected %d%s"

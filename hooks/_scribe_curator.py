@@ -101,13 +101,19 @@ def _tries(cand):
 def _waiting(project):
     """[(file name, number in the file, candidate, file meta)] in .scribe/pending/. Only
     from conversations on this computer: a repository can bring a .scribe folder along,
-    and nobody here said what stands in it."""
+    and nobody here said what stands in it. A conversation once seen here still counts after
+    Claude Code has deleted its transcript."""
     cli = worker._load_scribe_cli()
     folder = worker.pending_dir(project)
     out = []
     for name in cli._pending_names(folder):
         items, meta = cli._read_pending_file(os.path.join(folder, name))
-        if worker.is_own_transcript(meta.get("transcript_path")):
+        path = meta.get("transcript_path")
+        if worker.is_own_transcript(path):
+            worker.remember_transcript(path)  # not in the list yet when an older version saved it
+        elif not worker.is_remembered(path):
+            continue
+        if items:
             out += [(name, i, c, meta) for i, c in enumerate(items or [], 1)]
     return out
 
@@ -234,6 +240,8 @@ def _write_new(b, d, picked):
     slug = records.slug(d.get("name"))
     if not folder or len(slug) < 3 or not desc or not body:
         raise ValueError("a note needs scope shared or project, a name, a description and a body")
+    if records.is_reserved(slug):
+        raise ValueError("%s.md is no name for a note; take another" % slug)
     if records.SECRET.search(desc + "\n" + body):
         raise ValueError("looks like it holds a credential")
     if any(os.path.exists(os.path.join(f, slug + ".md")) for f in (b.dirs.shared, b.dirs.knowledge)):
@@ -357,16 +365,21 @@ def _settle(project, batch, done, refused):
         if idx in refused:
             again["refused"] = cli.refusals(cand) + [refused[idx]]
         by_file.setdefault(name, []).append((cand, None if idx in done else again))
-    for name, seen in by_file.items():
-        path = os.path.join(folder, name)
-        items, _ = cli._read_pending_file(path)
-        if items is None:
-            continue
-        keep = []
-        for cand in items:
-            at = next((i for i, (c, _) in enumerate(seen) if c == cand), None)
-            keep.append(cand if at is None else seen.pop(at)[1])
-        cli._write_pending_items(path, [c for c in keep if c is not None])
+    lock = worker.pending_lock(project)
+    worker.wait_lock(lock)  # goes on without it: what is decided must not be decided again
+    try:
+        for name, seen in by_file.items():
+            path = os.path.join(folder, name)
+            items, _ = cli._read_pending_file(path)
+            if items is None:
+                continue
+            keep = []
+            for cand in items:
+                at = next((i for i, (c, _) in enumerate(seen) if c == cand), None)
+                keep.append(cand if at is None else seen.pop(at)[1])
+            cli._write_pending_items(path, [c for c in keep if c is not None])
+    finally:
+        worker.release_lock(lock)
 
 
 def curate(project, runner=None, model=None):
@@ -384,8 +397,8 @@ def curate(project, runner=None, model=None):
         memory = records.memory_dir(project)
         cands = [c for _, _, c, _ in batch]
         notes = cli.load(dirs, memory=memory)
-        superseded = core.superseded_slugs(notes)  # nobody reads them any more
-        notes = [n for n in notes if n["stem"] not in superseded]
+        superseded = core.superseded(notes)  # nobody reads them any more
+        notes = [n for i, n in enumerate(notes) if i not in superseded]
         close = cli.similar_notes(cands, notes)
         for cand, near in zip(cands, close):  # and what a refused answer was about, which may not have been shown
             asked = {str(r.get("record")).rpartition("/")[2] for r in cli.refusals(cand)}
@@ -405,7 +418,7 @@ def curate(project, runner=None, model=None):
             worker.log_event(project, "curator: unparseable JSON: %s" % e)
             decisions = []
         done, refused, log = apply(project, batch, shown, decisions, memory)
-        with open(os.path.join(dirs.scribe, "auto_notes.jsonl"), "a", encoding="utf-8") as f:
+        with open(core.own_file(os.path.join(dirs.scribe, "auto_notes.jsonl")), "a", encoding="utf-8") as f:
             for r in log:
                 f.write(json.dumps(r, ensure_ascii=False) + "\n")
         _settle(project, batch, done, refused)

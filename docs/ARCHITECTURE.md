@@ -80,7 +80,9 @@ checkable.
 `python3 scripts/scribe.py --project <dir> verify` checks every `source:` with
 plain Python, no LLM and no network:
 
-- **file** — exists; with `:line`, the line is within the file.
+- **file** — exists; with `:line`, `:start-end` or `:line:column`, the lines are within
+  the file. A `#anchor` is not looked up. A relative path in a shared note is
+  skipped: the note does not say which project it means.
 - **`http(s)://`** — URL syntax only.
 - **`lore://<session_id>/<chunk_id>`** — URI shape, then when `~/.lore/lore.db`
   (or `$LORE_DB`) exists it is opened read-only with `sqlite3` to confirm the
@@ -140,7 +142,8 @@ Notes are kept outside the conversation, by an incremental worker:
   up to 20 model calls.
 - **Only this computer's conversations** — a cursor counts only when its
   transcript is a file under `<config>/projects/`, and a pending candidate only
-  when it names one. A repository can bring a `.scribe/` folder along; without
+  when it names one or one that was seen there before Claude Code deleted it
+  (`<config>/scribe/transcripts.txt`). A repository can bring a `.scribe/` folder along; without
   this, a stranger's text could be recorded as the user's words.
   A note or an instruction file there that is a link out of the project is not
   changed either.
@@ -161,14 +164,16 @@ Notes are kept outside the conversation, by an incremental worker:
 - **Who said it** — a turn is `user:` only when the person typed it. Notices,
   scheduled prompts, SDK calls, other sessions' messages and pasted text are
   `automatic:`, by the marks Claude Code writes in the transcript (transcripts
-  of older versions have none; their user turns count as the user's). Blocks
+  of older versions have none; their user turns count as the user's). What the
+  person typed while Claude was at work stands there as an attachment and is
+  read as `user:` too. Blocks
   inside a typed turn that the person did not type (reminders, command output,
   an IDE selection, a paste) do not count as their words either.
 - **Deterministic gate (no LLM)** — a candidate is accepted only when a
   non-empty `evidence_quote` is a literal substring of the extracted
   transcript slice (whitespace-normalised only; fabricated quotes are
   rejected). A `preference` needs a quote from the user's own typing. Empty
-  quotes of other types are kept but marked `evidence_verified: false`. A
+  quotes of other types, and ones of less than 8 characters, are kept but marked `evidence_verified: false`. A
   `source:` that `verify` would call broken is left out of the candidate.
 - **Output** — accepted candidates are written atomically to
   `.scribe/pending/<session-prefix>-<timestamp>.json`; this step never
@@ -189,7 +194,7 @@ Notes are kept outside the conversation, by an incremental worker:
     shown, or adds to its end. The original is copied to a history folder
     first. A passage that forbids something (also by its heading, or by the
     "Never:" its list stands under) or quotes the user must come out unchanged
-    and in its place, and a change of more than 200 characters may not take more
+    and in its place, no new text may come to stand under such a heading, and a change of more than 200 characters may not take more
     than half of the text; otherwise it waits for the user. The check knows the
     usual wordings, most of them in English, Korean, Japanese and Chinese; the
     prompt asks for the same in any language.

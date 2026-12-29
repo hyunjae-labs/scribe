@@ -2,6 +2,37 @@
 
 [한국어](CHANGELOG.ko.md) (from 0.9.1)
 
+## [0.10.1] - 2026-12-29
+
+**Passwords and tokens are kept out of notes in more forms, and what you type while Claude is working is learned from too.**
+
+### What was wrong
+
+- The check for credentials missed some forms: a value in JSON such as `"password": "…"`, and one inside your own words that scribe quotes under a memory. Up to 0.10.0 such a value could end up in a note or a memory file. If you gave Claude a password in a chat, search `.scribe/knowledge/`, `~/.claude/scribe/shared/` and the project's memory folder for it.
+- Claude Code stores what you type during a long turn in another way, and scribe did not read it.
+
+### How it is fixed
+
+- Both forms are recognised now, and a note that only talks about passwords or tokens is still accepted.
+- Messages typed while Claude is working count as your words, like any other.
+
+### Also fixed
+
+- A new fact is not put under a heading such as "Never do this" without asking you.
+- Candidates stay on the list after Claude Code has deleted their conversation, and a very short quote no longer counts as evidence.
+- A note can no longer be named `map`, `index` or `log`, which hid it, and one that replaces another no longer hides a note of the same name elsewhere.
+- Changes that wait for you count as shown only when they were. A problem with `MEMORY.md` no longer adds the same text twice.
+- Notes saved with a byte order mark are read, and a `source:` with a line range or an anchor is no longer called broken.
+- A link that a repository brings along in place of scribe's log is replaced by a real file.
+
+### Changed
+
+- `pending --drop FILE --items` takes the ids that `pending --review` shows, not numbers, so the background worker cannot shift them.
+
+### How to update
+
+In a terminal, run `claude plugin marketplace update` and then `claude plugin update scribe@scribe`. In a session that is open, `/reload-plugins` loads it.
+
 ## [0.10.0] - 2026-12-25
 
 **Session start lists this project's notes, however many shared notes there are.**

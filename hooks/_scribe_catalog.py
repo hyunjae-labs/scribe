@@ -28,8 +28,8 @@ def units(text):
 
 
 def clip(text, limit, more="\n…"):
-    """A text of at most ``limit`` units, cut at a line end if it has one; ``more`` stands for
-    the rest."""
+    """A text of at most ``limit`` units, cut at a line end if that keeps most of the room;
+    ``more`` stands for the rest."""
     if units(text) <= limit:
         return text
     room = limit - units(more)
@@ -37,7 +37,7 @@ def clip(text, limit, more="\n…"):
         return ""
     raw = text.encode("utf-16-le", "surrogatepass")
     start, line_end, _ = raw[:2 * room + 2].decode("utf-16-le", "ignore").rpartition("\n")
-    if not line_end:
+    if not line_end or 2 * units(start) < room:
         start = raw[:2 * room].decode("utf-16-le", "ignore")
     return start.rstrip() + more
 
@@ -50,7 +50,7 @@ def read_notes(folder):
         if f.name.upper() in core.SKIP:
             continue
         try:
-            text = f.read_text(encoding="utf-8")
+            text = f.read_text(encoding="utf-8-sig")
         except (OSError, UnicodeDecodeError):
             continue
         meta, body = core.parse(text)
@@ -73,8 +73,8 @@ def load(dirs):
     """{scope: (the notes to list, newest first; how many superseded ones are left out)}. A
     note can supersede one of the other scope, so both hooks read both folders."""
     found = {scope: read_notes(Path(dirs.folder(scope))) for scope in ("project", "shared")}
-    superseded = core.superseded_slugs(found["project"] + found["shared"])
-    shown = {scope: [n for n in notes if n["stem"] not in superseded] for scope, notes in found.items()}
+    hidden, first = core.superseded(found["project"] + found["shared"]), {"project": 0, "shared": len(found["project"])}
+    shown = {scope: [n for i, n in enumerate(notes, first[scope]) if i not in hidden] for scope, notes in found.items()}
     return {scope: (shown[scope], len(found[scope]) - len(shown[scope])) for scope in found}
 
 

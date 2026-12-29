@@ -242,17 +242,67 @@ class EditRecord(RecordsBase):
             records.edit_record(str(link), str(self.base / "history"), [], add="More.", agreed=True)
         self.assertEqual(rules.read_text(encoding="utf-8"), "Rules.\n")
 
+    def test_the_users_words_are_checked_for_a_credential_too(self):
+        before = self.note.read_text(encoding="utf-8")
+        with self.assertRaises(ValueError):
+            self.edit(add="Log in with the saved account.", words=("use password: hunter2hunter2 to log in", "2026-12-01"))
+        self.assertEqual(self.note.read_text(encoding="utf-8"), before)
+        self.edit(add="Log in with the saved account.", words=("use the saved password", "2026-12-01"))
+        self.assertIn('(user, 2026-12-01: "use the saved password")', self.note.read_text(encoding="utf-8"))
+
+    def test_new_text_does_not_come_to_stand_under_a_ban(self):
+        fact = "Run the smoke test after each deploy."
+        for body, add in (("Deploy.\n\n## Never do this\n\n- push on Friday\n", fact),
+                          ("Deploy.\n\n## Never do this\n", fact),
+                          ("Never:\n\n- push on Friday\n", "- " + fact)):
+            self.note.write_text(body, encoding="utf-8")
+            with self.assertRaises(records.NeedsUser, msg=body) as asked:
+                self.edit(add=add)
+            self.assertIn("new text would stand under it", asked.exception.rules[0])
+            self.assertEqual(self.note.read_text(encoding="utf-8"), body)
+        self.note.write_text("Never:\n\n- push on Friday\n- delete the backups\n", encoding="utf-8")
+        with self.assertRaises(records.NeedsUser):  # also by an edit that keeps the old items
+            self.edit(("- push on Friday", "- push on Friday\n- " + fact))
+        for body, add in (("## Never do this\n\n- push on Friday\n\n## Steps\n\nDeploy.\n", fact),
+                          ("Never:\n\n- push on Friday\n", fact),  # the list has ended
+                          ("Deploy.\n", "Never:\n\n- push on Friday"),  # a ban of its own
+                          ("## Never do this\n\n- push on Friday\n", "## Steps\n\n" + fact)):
+            self.note.write_text(body, encoding="utf-8")
+            self.edit(add=add)
+            self.assertIn(add, self.note.read_text(encoding="utf-8"))
+
+    def test_an_index_that_cannot_be_read_does_not_repeat_the_edit(self):
+        folder = self.memory()
+        (folder / "MEMORY.md").write_bytes(b"- [Short answers](short-answers.md) \xff\n")
+        copy = records.edit_record(str(folder / "short-answers.md"), str(self.base / "history"), [], add="New fact.",
+                                   fields={"description": "answers"}, project=str(self.project))
+        self.assertTrue(copy)
+        self.assertEqual((folder / "short-answers.md").read_text(encoding="utf-8").count("New fact."), 1)
+        self.assertIn("index line of short-answers.md was not changed", self.log())
+
+    def test_a_byte_order_mark_stays_and_hides_no_field(self):
+        self.note.write_bytes(b"\xef\xbb\xbf---\nname: x\nupdated: 2026-01-01\n---\n\nOne.\n")
+        self.edit(("One.", "Two."), fields={"updated": "2026-02-03"})
+        self.assertEqual(self.note.read_bytes(), b"\xef\xbb\xbf---\nname: x\nupdated: 2026-02-03\n---\n\nTwo.\n")
+
     def test_credentials(self):
         for text in ("export GITHUB_TOKEN=abcdef1234567890", "DB_PASSWORD=hunter2secret", "client_secret: 8a7b6c5d4e3f",
                      "AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI", "Authorization: Bearer abcdef1234567890abcd",
                      "postgres://app:s3cretpw@db.example.com/app", "glpat-abcdefghij1234567890",
-                     "password: default-Xy12"):
+                     "password: default-Xy12", '"api_key": "abcd1234efgh5678"', '"password": "hunter2hunter2"',
+                     "{'token': 'abcd1234efgh'}", "`password`: `hunter2hunter2`", "`token` = abcd1234efgh",
+                     '{"password":"correcthorse"}', '"비밀번호": "hunter2hunter2"'):
             self.assertTrue(records.SECRET.search(text), text)
         for text in ("max_tokens: 100000", "TOKEN=$GITHUB_TOKEN", "https://example.com:8080/a", "password: <yours>",
                      "https://아이디:비밀번호@example.com", "http://localhost:5173/@vite/client",
                      "postgres://app:$DB_PASSWORD@db.example.com/app", "https://example.com:8080?email=me@example.com",
                      "Error: token: expired", "password: required, see below", "npm_config_user_agent",
-                     "pk_organization_member", "Authorization: Bearer authorization_header"):
+                     "pk_organization_member", "Authorization: Bearer authorization_header",
+                     "- `token`: identifies the session", '"password": "string"', '{"password": string}',
+                     '"token": "<your token>"', "'secret': os.environ['APP_SECRET']", '"password": "$DB_PASSWORD"',
+                     '"token": null', "`password`: required, at least 12 characters", "`api_key` = `${API_KEY}`",
+                     "The \"token\" expires after 3600 seconds.", "Passwords and tokens are kept in the keychain.",
+                     "비밀번호는 키체인에 둔다."):
             self.assertFalse(records.SECRET.search(text), text)
 
     def test_a_link_keeps_pointing_at_the_changed_file(self):
@@ -387,6 +437,32 @@ class Routing(RecordsBase):
             pending.write_text(json.dumps(dict(json.loads(pending.read_text(encoding="utf-8")),
                                                transcript_path=str(path))), encoding="utf-8")
             self.assertEqual(curator.queue(str(self.project)), [], path)
+
+    def test_a_candidate_outlives_its_transcript(self):
+        self.pend({"name": "one"}, {"name": "two", "tries": 3})
+        self.assertEqual(len(curator.queue(str(self.project))), 1)  # a file that an older version saved
+        self.transcript.unlink()
+        self.assertEqual(len(curator.queue(str(self.project))), 1)
+        self.assertEqual(len(curator.given_up(str(self.project))), 1)
+        self.assertEqual(len((self.base / "config" / "scribe" / "transcripts.txt").read_text(encoding="utf-8")
+                             .splitlines()), 1)
+
+    def test_a_note_never_takes_the_name_of_the_map_or_an_index(self):
+        for name in ("map", "Index", "log", "CLAUDE", "agents"):
+            self.assertEqual(sum(self.decided([{"name": "one"}], [
+                {"items": [1], "action": "new", "scope": "project", "name": name, "type": "pitfall",
+                 "description": "d", "body": "b"}]).values()), 0, name)
+            self.assertIn("is no name for a note", self.left()[0]["refused"][0]["why"])
+        self.assertIsNone(core.read_map(str(self.project)))
+
+    def test_a_note_of_the_same_file_name_is_still_offered(self):
+        (self.scribe / "knowledge").mkdir(parents=True)
+        for stem, extra in (("deploy-steps", "name: steps-p\n"), ("newer", "supersedes: steps-p\n")):
+            (self.scribe / "knowledge" / (stem + ".md")).write_text(
+                "---\ndescription: deploy steps of the release script\n%s---\n\nB.\n" % extra, encoding="utf-8")
+        self.decided([{"name": "one"}], [{"items": [1], "action": "drop"}])
+        self.assertIn("## shared/deploy-steps\n", self.prompt)
+        self.assertNotIn("## project/deploy-steps\n", self.prompt)
 
     def test_a_replaced_note_is_not_offered(self):
         (self.shared / "deploy-steps-new.md").write_text(
@@ -614,6 +690,46 @@ class UserDecides(RecordsBase):
             records.change_record(core.Dirs(project=str(self.project)), {"record": "project/style", "add": "More."})
         self.assertEqual(victim.read_text(encoding="utf-8"), "Run with --fast.\n")
 
+    def test_what_scribe_appends_to_is_never_a_link(self):
+        victim = self.base / "victim"
+        victim.write_text("mine\n", encoding="utf-8")
+        self.pend({"name": "one"})
+        try:
+            for name in ("hook.log", "auto_notes.jsonl"):
+                (self.scribe / name).symlink_to(victim)
+        except OSError:
+            self.skipTest("no symlinks here")
+        self.session_start()
+        self.assertFalse((self.scribe / "hook.log").is_symlink())
+        (self.scribe / "hook.log").unlink()
+        (self.scribe / "hook.log").symlink_to(victim)
+        self.curate([{"items": [1], "action": "drop"}])
+        self.assertEqual(victim.read_text(encoding="utf-8"), "mine\n")
+        self.assertIn("curator:", self.log())
+        self.assertIn('"drop"', (self.scribe / "auto_notes.jsonl").read_text(encoding="utf-8"))
+
+    def test_only_what_is_seen_counts_as_shown(self):
+        edits = [{"old": "old text %d " % i + "x" * 150, "new": "new text " + "y" * 150} for i in range(6)]
+        for i in range(3):
+            records.propose(str(self.project), {"record": "shared/note-%d" % i, "edits": edits, "why": "w"})
+        for i in range(3):  # each start of the day shows the next one
+            text = self.session_start()
+            self.assertIn("1 change waits", text)
+            self.assertIn("%d. in shared/note-%d," % (i + 1, i), text)
+            self.assertIn("— w", text)  # whole
+            self.assertEqual([len(d["shown"]) for d in records.load_decisions(str(self.project))],
+                             [1] * (i + 1) + [0] * (2 - i))
+        self.assertNotIn("waits", self.session_start())
+
+    def test_an_answer_while_the_list_is_in_use_says_so(self):
+        records.propose(str(self.project), {"record": "CLAUDE.md", "line": "x"})
+        cli = worker._load_scribe_cli()
+        with mock.patch.object(worker, "wait_lock", return_value=False):
+            text, ok = cli.decide(core.Dirs(project=str(self.project)), drop="1")
+        self.assertFalse(ok)
+        self.assertIn("The answer to 1 was not stored", text)
+        self.assertEqual(len(records.waiting(str(self.project))), 1)
+
     def test_what_the_list_does_not_show_is_not_carried_out(self):
         self.scribe.mkdir()
         change = {"id": 1, "state": "open", "record": "shared/deploy-steps", "add": "More."}
@@ -715,6 +831,38 @@ class WhoSaidIt(base.WorkerBase):
         for paste in ("x", "x" * 9000):  # what stands behind a paste
             self.assertTrue(self.accepted("keep it short", self.event(
                 "<pasted_content id=\"1\">%s</pasted_content id=\"1\"> keep it short" % paste)))
+
+    def queued(self, text, **marks):
+        """What the user typed while Claude was at work."""
+        return {"type": "attachment", "timestamp": "2026-02-03T12:00:00.000Z",
+                "attachment": dict({"type": "queued_command", "prompt": text, "origin": {"kind": "human"}}, **marks)}
+
+    def test_words_typed_while_claude_works_count(self):
+        for text in ("stop doing that", [{"type": "text", "text": "stop doing that"}, {"type": "image"}]):
+            self.assertEqual(self.accepted("stop doing that", self.queued(text))["date"], "2026-02-03")
+        for event in (self.queued("stop doing that", origin={"kind": "task-notification"}),
+                      self.queued("stop doing that", origin=None), self.queued("stop doing that", isMeta=True),
+                      self.queued("stop doing that", type="file"), dict(self.queued("stop doing that"), isSidechain=True)):
+            self.assertIsNone(self.accepted("stop doing that", event), event)
+        for events in ([self.queued("stop that"), self.event("stop that")], [self.event("stop that"), self.queued("stop that")]):
+            self.accepted("stop that", *events)
+            self.assertEqual(self.prompts[0].count("user: stop that"), 1)
+        self.accepted("go on", self.queued("go on"), self.event("go on"), self.event("go on"))
+        self.assertEqual(self.prompts[0].count("user: go on"), 2)  # the second one was typed again
+
+    def test_a_tag_the_user_writes_about_opens_no_block(self):
+        for text in ("the <command-name> tag is wrong, never print it", "drop `<system-reminder>`, never print it",
+                     "저 <command-name>은 빼고 never print it",
+                     "the <system-reminder> tag is wrong, never print it\n<system-reminder>x</system-reminder>"):
+            self.assertTrue(self.accepted("never print it", self.event(text)), text)
+        for text in ("see <system-reminder> never print it</system-reminder>", "see <system-reminder>\nnever print it",
+                     "<system-reminder> never print it"):
+            self.assertIsNone(self.accepted("never print it", self.event(text)), text)
+
+    def test_a_tiny_quote_is_no_evidence(self):
+        event = self.event("the build breaks on the server; 커밋 금지")
+        for quote, verified in (("e", False), ("the", False), ("build breaks", True), ("커밋 금지", True)):
+            self.assertEqual(self.accepted(quote, event, kind="pitfall")["evidence_verified"], verified, quote)
 
     def test_other_words_do_not(self):
         for quote, event in (

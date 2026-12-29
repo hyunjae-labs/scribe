@@ -139,11 +139,11 @@ what the worker wanted to do with a candidate and why it could not. For each can
 Check a claim against the code or the environment before writing it; when you cannot, mark it
 "(unverified)". Without a better `source:`, name the session: `source: session <session_id>, <date>`.
 
-Once a candidate is written or dropped for good, take it off the list. Give all numbers of one file
-in one call, since the rest are numbered again:
+Once a candidate is written or dropped for good, take it off the list by the id that stands before it
+in the review; one call takes several ids of one file:
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/scribe.py" --project "${CLAUDE_PROJECT_DIR}" pending --drop <file> --items 1,3
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/scribe.py" --project "${CLAUDE_PROJECT_DIR}" pending --drop <file> --items <id>,<id>
 ```
 Leave the ones the user has not decided on. The command shows ten at a time; when more wait, say how
 many and go on only if the user wants to or records need no approval.

@@ -20,6 +20,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 HOOKS = ROOT / "hooks"
 sys.path.insert(0, str(HOOKS))
+import _scribe_catalog as catalog  # noqa: E402
 import _scribe_core as core  # noqa: E402
 
 
@@ -97,29 +98,40 @@ class SupersedeHelper(unittest.TestCase):
         self.assertEqual(core.supersedes_targets({"supersedes": "old"}), ["old"])
         self.assertEqual(core.supersedes_targets({"supersedes": "old, older"}), ["old", "older"])
         self.assertEqual(core.supersedes_targets({"supersedes": "[old, `older`]"}), ["old", "older"])
+        self.assertEqual(core.supersedes_targets({"supersedes": "[\"old\", 'older']"}), ["old", "older"])
         self.assertEqual(core.supersedes_targets({}), [])
         self.assertEqual(core.supersedes_targets({"supersedes": " , "}), [])
 
     def test_chain_hides_targets_and_keeps_the_latest(self):
         notes = [self.note("v1"), self.note("v2", {"supersedes": "v1"}),
                  self.note("v3", {"supersedes": "v2"})]
-        self.assertEqual(core.superseded_slugs(notes), {"v1", "v2"})
+        self.assertEqual(core.superseded(notes), {0, 1})
 
     def test_cycle_self_reference_and_unknown_target_hide_nothing(self):
         cycle = [self.note("a", {"supersedes": "b"}), self.note("b", {"supersedes": "a"})]
-        self.assertEqual(core.superseded_slugs(cycle), set())
-        self.assertEqual(core.superseded_slugs([self.note("a", {"supersedes": "a"})]), set())
-        self.assertEqual(core.superseded_slugs([self.note("a", {"supersedes": "missing"})]), set())
+        self.assertEqual(core.superseded(cycle), set())
+        self.assertEqual(core.superseded([self.note("a", {"supersedes": "a"})]), set())
+        self.assertEqual(core.superseded([self.note("a", {"supersedes": "missing"})]), set())
 
     def test_target_may_be_a_note_name(self):
         notes = [self.note("old-file", name="old-decision"),
                  self.note("new", {"supersedes": "old-decision"})]
-        self.assertEqual(core.superseded_slugs(notes), {"old-file"})
+        self.assertEqual(core.superseded(notes), {0})
 
     def test_ambiguous_slug_hides_nothing(self):
         notes = [self.note("same"), self.note("same", name="other"),
                  self.note("new", {"supersedes": "same"})]
-        self.assertEqual(core.superseded_slugs(notes), set())
+        self.assertEqual(core.superseded(notes), set())
+
+
+class Clip(unittest.TestCase):
+    def test_a_long_line_is_cut_inside_and_not_left_out(self):
+        text = "# Map\n" + "key fact " * 200
+        cut = catalog.clip(text, 500)
+        self.assertGreater(units(cut), 450)
+        self.assertLessEqual(units(cut), 500)
+        self.assertEqual(catalog.clip("one\ntwo\nthree\n" + "x" * 9, 16), "one\ntwo\nthree\n…")  # else at a line end
+        self.assertEqual(catalog.clip("a\n" + "😀" * 20, 12), "a\n" + "😀" * 4 + "\n…")  # no half of a pair
 
 
 class SessionStartLists(Folders):
@@ -196,7 +208,7 @@ class SessionStartLists(Folders):
             for i in range(1, 4)]), encoding="utf-8")
         text = self.context()
         self.assertEqual(text.count("\n- local-"), 40)
-        self.assertIn("scribe: 3 changes wait for the user's decision", text)
+        self.assertIn("scribe: 1 change waits for the user's decision", text)
 
     def test_the_limit_can_be_lowered_but_not_raised(self):
         for i in range(600):
@@ -307,6 +319,29 @@ class SessionStartLists(Folders):
         for text in (project, shared):
             self.assertIn("1 superseded note omitted", text)
             self.assertIn("--include-superseded", text)
+
+    def test_a_note_of_the_other_scope_with_the_same_file_name_stays(self):
+        (self.knowledge).mkdir(parents=True)
+        (self.knowledge / "foo.md").write_text("---\nname: foo-p\ndescription: old way\n---\nB.\n", encoding="utf-8")
+        note(self.shared, "foo", "another topic")
+        note(self.knowledge, "bar", "new way", extra=["supersedes: foo-p"])
+        project, shared = self.lists()
+        self.assertNotIn("old way", project)
+        self.assertIn("- foo: another topic", shared)
+        found = subprocess.run([sys.executable, str(ROOT / "scripts" / "scribe.py"), "--project", str(self.project),
+                                "search", "another", "way"], capture_output=True, text=True, check=True,
+                               env=dict(os.environ, SCRIBE_SHARED_DIR=str(self.shared))).stdout
+        self.assertIn("another topic", found)
+        self.assertNotIn("old way", found)
+
+    def test_a_byte_order_mark_hides_nothing(self):
+        note(self.knowledge, "old", "the old one")
+        note(self.knowledge, "bom", "when X matters", extra=["supersedes: old"])
+        path = self.knowledge / "bom.md"
+        path.write_text(path.read_text(encoding="utf-8"), encoding="utf-8-sig")
+        text = self.context()
+        self.assertIn("- bom: when X matters", text)
+        self.assertNotIn("the old one", text)
 
     def test_supersedes_chain_hides_history_and_cycle_hides_nothing(self):
         note(self.knowledge, "v1", "one", updated="2026-01-01")
@@ -546,6 +581,14 @@ class ScribeCli(Folders):
         self.assertIn("1. b-note", out)
         self.assertNotIn("a-note", out)
 
+    def test_a_map_line_names_only_the_whole_note(self):
+        note(self.knowledge, "deploy", "something else")
+        note(self.knowledge, "deploy-ec2", "steps")
+        (self.knowledge / "MAP.md").write_text("- see deploy-ec2를 release\n", encoding="utf-8")
+        out = self.cli("search", "release")
+        self.assertIn("Top 1 of 1", out)
+        self.assertIn("1. deploy-ec2 ", out)
+
     def test_search_reads_extra_record_folders(self):
         docs = self.project / "docs" / "decisions"
         note(docs, "why-postgres", "we chose postgres over mysql")
@@ -645,6 +688,14 @@ class ScribeCli(Folders):
         self.assertNotIn("valid-date", out.split("schema problem")[0])
         self.assertIn("schema problem(s) found.", out)
 
+    def test_lint_names_a_note_that_cannot_be_read(self):
+        note(self.knowledge, "good", "g")
+        (self.knowledge / "cp949.md").write_bytes("---\nname: cp949\n---\n한국어\n".encode("cp949"))
+        res = self.cli_result("lint")
+        self.assertEqual(res.returncode, 1, res.stdout)
+        self.assertIn("- project/cp949: cannot be read (it is not UTF-8)", res.stdout)
+        self.assertIn("1 schema problem(s)", res.stdout)
+
     def test_lint_accepts_comma_separated_supersedes(self):
         note(self.knowledge, "old-a", "a", updated="2026-01-01")
         note(self.knowledge, "old-b", "b", updated="2026-01-02")
@@ -691,6 +742,30 @@ class ScribeCli(Folders):
                       "(line 9 out of range (file has 2 line(s)))", res.stdout)
         self.assertIn("- project/bad-url: source `https://` — broken (malformed URL)", res.stdout)
         self.assertIn("- project/ok-file: source `docs/adr.md:1` — ok (line 1 of 2)", res.stdout)
+
+    def test_verify_reads_ranges_columns_and_anchors(self):
+        (self.project / "a.py").write_text("1\n2\n3\n", encoding="utf-8")
+        (self.project / "c#.md").write_text("1\n", encoding="utf-8")
+        for name, source in (("range", "./a.py:1-3"), ("column", "./a.py:2:14"), ("anchor", "./a.py#main"),
+                             ("sharp", "./c#.md"), ("na", "N/A"), ("beyond", "./a.py:2-9"),
+                             ("backwards", "./a.py:3-1"), ("gone", "./b.py#main")):
+            note(self.knowledge, name, "d", extra=["source: " + source])
+        out = self.cli_result("verify").stdout
+        for line in ("range: source `./a.py:1-3` — ok (lines 1-3 of 3)", "column: source `./a.py:2:14` — ok (line 2 of 3)",
+                     "anchor: source `./a.py#main` — ok (file exists)", "sharp: source `./c#.md` — ok (file exists)",
+                     "na: source `N/A` — skipped", "beyond: source `./a.py:2-9` — broken (lines 2-9 out of range",
+                     "backwards: source `./a.py:3-1` — broken", "gone: source `./b.py#main` — broken (file not found: ./b.py)"):
+            self.assertIn("- project/" + line, out)
+
+    def test_verify_does_not_guess_the_project_of_a_shared_note(self):
+        note(self.shared, "relative", "r", extra=["source: scripts/x.py"])
+        note(self.shared, "words", "w", extra=["source: PR #12"])
+        res = self.cli_result("verify")
+        self.assertEqual(res.returncode, 0, res.stdout)
+        self.assertIn("- shared/relative: source `scripts/x.py` — skipped (a relative path", res.stdout)
+        self.assertIn("0 ok, 2 skipped, 0 broken", res.stdout)
+        note(self.shared, "absolute", "a", extra=[f"source: {self.project / 'gone.py'}"])
+        self.assertEqual(self.cli_result("verify").returncode, 1)
 
     def test_verify_lore_uri_skipped_without_a_local_db(self):
         note(self.knowledge, "lore-note", "l", extra=["source: lore://sess-42/7"])

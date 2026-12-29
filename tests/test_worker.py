@@ -5,8 +5,11 @@ subprocesses get a PATH that has python3 but no claude).
 
 python3 -m unittest discover -s tests
 """
+import contextlib
+import io
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -1141,10 +1144,14 @@ class PendingReview(PendingCli):
     def names(self):
         return [c["name"] for c in json.loads(self.file.read_text(encoding="utf-8"))["candidates"]]
 
+    def ids(self):
+        """The ids that the review shows, in order."""
+        return re.findall(r"^([0-9a-f]{8})\. \[", self.cli("pending", "--review").stdout, re.M)
+
     def test_review_shows_full_text_and_the_closest_note(self):
         out = self.cli("pending", "--review").stdout
         self.assertIn("3 of 3 candidates", out)
-        self.assertIn("1. [pitfall] deploy-restart-symlink", out)
+        self.assertIn(". [pitfall] deploy-restart-symlink", out)
         self.assertIn("body: Use restart.", out)
         self.assertIn("evidence: restart, not reload", out)
         self.assertEqual(out.count("close note:"), 1)
@@ -1157,18 +1164,43 @@ class PendingReview(PendingCli):
         self.assertNotIn("unrelated-topic", out)
 
     def test_drop_items_keeps_the_rest_and_the_file_goes_with_the_last(self):
-        self.assertIn("1 left", self.cli("pending", "--drop", "a.json", "--items", "1,3").stdout)
+        ids = self.ids()
+        self.assertIn("1 left", self.cli("pending", "--drop", "a.json", "--items", "%s,%s" % (ids[0], ids[2])).stdout)
         self.assertEqual(self.names(), ["unrelated-topic"])
         self.assertEqual(json.loads(self.file.read_text(encoding="utf-8"))["session_id"], "sess-a")
-        for bad in ("2", "0", "x"):
+        for bad in ("1", "x", ids[0], ","):
             with self.assertRaises(subprocess.CalledProcessError):
                 self.cli("pending", "--drop", "a.json", "--items", bad)
         with self.assertRaises(subprocess.CalledProcessError):
             self.cli("pending", "--items", "1")
         self.assertEqual(self.names(), ["unrelated-topic"])
-        self.cli("pending", "--drop", "a.json", "--items", "1")
+        self.cli("pending", "--drop", "a.json", "--items", ids[1])
         self.assertFalse(self.file.exists())
         self.assertIn("No pending candidates.", self.cli("pending", "--review").stdout)
+
+    def test_drop_items_takes_only_what_was_reviewed(self):
+        ids = self.ids()
+        data = json.loads(self.file.read_text(encoding="utf-8"))
+        # meanwhile the worker settled the first one and counted a try on the others
+        data["candidates"] = [dict(c, tries=1, refused=[{"why": "x"}]) for c in data["candidates"][1:]]
+        self.file.write_text(json.dumps(data), encoding="utf-8")
+        out = self.cli("pending", "--drop", "a.json", "--items", "%s,%s" % (ids[0], ids[1])).stdout
+        self.assertIn("Removed 1 from a.json; 1 left. Not there any more: %s." % ids[0], out)
+        self.assertEqual(self.names(), ["third"])
+
+    def test_nothing_is_dropped_while_the_worker_rewrites_the_list(self):
+        ids, lock = self.ids(), worker.pending_lock(self.project)
+        self.assertTrue(worker.acquire_lock(lock))
+        with mock.patch.object(worker, "wait_lock", side_effect=worker.acquire_lock):
+            cli = worker._load_scribe_cli()
+            for args in (["--items", ids[0]], []):
+                with self.assertRaises(SystemExit), contextlib.redirect_stdout(io.StringIO()) as out:
+                    cli.main(["--project", str(self.project), "pending", "--drop", "a.json", *args])
+                self.assertIn("Nothing removed", out.getvalue())
+        self.assertEqual(len(self.names()), 3)
+        worker.release_lock(lock)
+        self.cli("pending", "--drop", "a.json")
+        self.assertFalse(self.file.exists() or os.path.exists(lock))
 
     def test_reflect_prompt_names_waiting_candidates(self):
         def tenth_turn(sid):

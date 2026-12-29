@@ -10,7 +10,7 @@ import logging
 import os
 from pathlib import Path
 
-from _scribe_core import Dirs
+from _scribe_core import Dirs, own_file
 
 DIRS = Dirs()
 PROJECT_ROOT = Path(DIRS.project)
@@ -41,7 +41,7 @@ def start_logging() -> bool:
     written: a hook must not show an error at every turn there."""
     try:
         KNOWLEDGE_DIR.mkdir(parents=True, exist_ok=True)
-        logging.basicConfig(handlers=[logging.FileHandler(str(LOG_FILE), encoding="utf-8")],
+        logging.basicConfig(handlers=[logging.FileHandler(own_file(str(LOG_FILE)), encoding="utf-8")],
                             level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     except OSError:
         logging.disable(logging.CRITICAL)

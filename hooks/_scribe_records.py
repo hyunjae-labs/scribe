@@ -15,6 +15,7 @@ The global CLAUDE.md is only read, to leave out what it already says.
 
 stdlib only, Python 3.8+.
 """
+import codecs
 import collections
 import json
 import os
@@ -42,9 +43,12 @@ SECRET = re.compile(
     r"|\bgithub_pat_\w{20,}|\bAKIA[0-9A-Z]{16}\b|\bAIza[\w-]{30,}|\bxox[abprs]-[\w-]{10,}"
     r"|\b(?:npm|hf)_[A-Za-z0-9]{30,}|\b(?:glpat-|ya29\.|SG\.)[\w.-]{16,}|\beyJ[\w-]{10,}\.[\w-]{10,}\."
     r"|(?i:\bbearer\s+(?=[\w.~+/=-]*\d)[\w.~+/=-]{16,})|://[^\s/:@]+:[!%&()+-.0-;=A-_a-z|~]{3,}@"
-    r"|(?i:(?:password|passwd|passphrase|(?:api|access|private)[_-]?key|secret|token)\b|비밀번호)\s*[:=]\s*"
-    r"(?!(?i:required|expired|missing|invalid|unknown|optional|refresh|manage[dr]|rejected|revoked|changed|default"
-    r"|hidden|redacted|disabled|enabled|stored|needed|string|ed25519)(?![^\s.,;)]))[\"'`]?[^\s\"'`<{$]{6,}")
+    # After a quoted key (JSON, Python, `code`) the value is quoted too or has a digit: "`token`: identifies
+    # the session" only describes a field.
+    r"|(?i:(?:password|passwd|passphrase|(?:api|access|private)[_-]?key|secret|token)\b|비밀번호)"
+    r"(?:\s*[:=]\s*|[\"'`]\s*[:=]\s*(?=[\"'`]|[^\s\"'`<{$]*\d))"
+    r"(?![\"'`]?(?i:required|expired|missing|invalid|unknown|optional|refresh|manage[dr]|rejected|revoked|changed|default"
+    r"|hidden|redacted|disabled|enabled|stored|needed|string|ed25519)(?![^\s.,;)\"'`}\]]))[\"'`]?[^\s\"'`<{$]{6,}")
 
 # Text that forbids something, or that holds the user's own words (a quotation next to a
 # date or to a mention of the user), in the common wordings: "the call never returned" is
@@ -208,7 +212,7 @@ def rule_texts(project):
             continue
         seen.add(real)
         try:
-            with open(path, encoding="utf-8") as f:
+            with open(path, encoding="utf-8-sig") as f:
                 lines = f.read().splitlines()
         except (OSError, UnicodeDecodeError):
             continue
@@ -234,15 +238,17 @@ def _leaves(path, folder):
 
 def write_text(path, text):
     """Replace a file in one step. A link keeps pointing at the changed file, and the
-    file keeps its line ends."""
+    file keeps its line ends and its byte order mark."""
     path = os.path.realpath(path)
     try:
         with open(path, "rb") as f:
-            newline = "\r\n" if f.readline().endswith(b"\r\n") else "\n"
+            first = f.readline()
     except FileNotFoundError:
-        newline = "\n"
+        first = b""
+    newline = "\r\n" if first.endswith(b"\r\n") else "\n"
+    encoding = "utf-8-sig" if first.startswith(codecs.BOM_UTF8) else "utf-8"
     tmp = "%s.%d.tmp" % (path, os.getpid())
-    with open(tmp, "w", encoding="utf-8", newline=newline) as f:
+    with open(tmp, "w", encoding=encoding, newline=newline) as f:
         f.write(text)
     if os.path.exists(path):
         shutil.copymode(path, tmp)
@@ -273,6 +279,12 @@ def one_line(text):
 
 def slug(name):
     return re.sub(r"[^a-z0-9]+", "-", str(name or "").lower()).strip("-")[:80].strip("-")
+
+
+def is_reserved(stem):
+    """Whether a file of this name is no note: the map, an index, a log, an instruction file.
+    Most Macs and Windows take map.md for MAP.md."""
+    return (stem + ".md").upper() in core.SKIP or (stem + ".md").upper() in INSTRUCTION_FILES
 
 
 def scalar(value):
@@ -373,6 +385,15 @@ def lost_protected(old, new):
             if kept[place] < times and is_rule(*place)]
 
 
+def _under_a_ban(old, new):
+    """The headings and leads of ``old`` that forbid something and that new text would stand
+    under: there a plain fact would read as one more thing not to do."""
+    before = _passages(old)
+    kept, bans = collections.Counter(before), [passage for _, _, passage in before if forbids(passage)]
+    added = [place for place, times in collections.Counter(_passages(new)).items() if times > kept[place]]
+    return [ban for ban in dict.fromkeys(bans) if any(ban in place[0] or ban in place[1] for place in added)]
+
+
 def _removes_most(old, new):
     def size(words):
         return sum(len(word) * times for word, times in words.items())
@@ -437,30 +458,34 @@ def clean_edits(edits):
     return [{"old": str(e["old"]), "new": str(e.get("new") or "")} for e in edits]
 
 
-def edit_record(path, history, edits, add="", fields=None, words=None, agreed=False, dry_run=False):
+def edit_record(path, history, edits, add="", fields=None, words=None, agreed=False, dry_run=False,
+                project=""):
     """Change one record in place, and its line in the memory index with it. ``fields``
-    are front matter keys to set, ``words`` the user's (quote, date) behind the change.
+    are front matter keys to set, ``words`` the user's (quote, date) behind the change,
+    ``project`` whose log says when the index could not follow.
 
     Raises ValueError when the change does not fit, NeedsUser when it touches a
-    protected passage or removes more than half of the text and the user has not
-    ``agreed``; a protected description only keeps its text then, as the rest of the
+    protected passage, puts text under a heading that forbids something or removes more
+    than half of the text and the user has not ``agreed``; a protected description only keeps its text then, as the rest of the
     change does not need it. Returns the path of the kept original ("" on a dry run).
     """
     path = os.path.realpath(path)
     if os.path.basename(path).upper() in INSTRUCTION_FILES:  # a note may be a link to one
         raise ValueError("an instruction file, not a record")
-    with open(path, encoding="utf-8") as f:
+    with open(path, encoding="utf-8-sig") as f:
         head, body = _split(f.read())
     add, fields = str(add or "").strip(), dict(fields or {})
     if not edits and not add:
         raise ValueError("nothing to change")
-    if SECRET.search("\n".join([e["new"] for e in edits] + [add] + [str(v) for v in fields.values()])):
+    if SECRET.search("\n".join([e["new"] for e in edits] + [add] + [str(v) for v in fields.values()]
+                               + [str(words[0]) if words else ""])):
         raise ValueError("looks like it holds a credential")
     new = _edited(body, edits, add, words)
     if not new.strip():
         raise ValueError("nothing would be left")
     if not agreed:
-        rules = lost_protected(body, new)
+        rules = lost_protected(body, new) \
+            or ["%s (new text would stand under it)" % ban for ban in _under_a_ban(body, new)]
         if rules or _removes_most(body, new):
             raise NeedsUser(rules)
         if is_protected(core.parse(head)[0].get("description") or ""):
@@ -470,7 +495,12 @@ def edit_record(path, history, edits, add="", fields=None, words=None, agreed=Fa
     copy = keep_original(path, history)
     write_text(path, _set_fields(head, fields) + new)
     if fields.get("description"):
-        _retitle(path, fields["description"], history, agreed)
+        try:
+            _retitle(path, fields["description"], history, agreed)
+        except (OSError, ValueError) as e:  # the record is written: an error here would have it written again
+            if project:
+                worker.log_event(project, "records: the memory index line of %s was not changed: %s"
+                                 % (os.path.basename(path), e))
     return copy
 
 
@@ -494,13 +524,13 @@ def write_memory(folder, history, name, kind, title, description, body, words):
     """Add one memory file, with the user's ``words`` (quote, date), and its index line;
     never overwrites. Returns its path."""
     stem, description, body = slug(name), one_line(description), str(body or "").strip()
-    if len(stem) < 3 or stem == "memory" or not description or not body:  # memory.md may be MEMORY.md
+    if len(stem) < 3 or stem == "memory" or is_reserved(stem) or not description or not body:  # memory.md may be MEMORY.md
         raise ValueError("a memory needs a name, a description and a body")
     if SECRET.search("\n".join((one_line(title), description, body, words[0]))):
         raise ValueError("looks like it holds a credential")
     index = os.path.join(folder, "MEMORY.md")
     try:
-        with open(index, encoding="utf-8") as f:
+        with open(index, encoding="utf-8-sig") as f:
             before = f.read()
     except FileNotFoundError:
         before = ""
@@ -535,7 +565,7 @@ def _retitle(path, description, history, agreed):
     folder, name = os.path.split(path)
     index = os.path.join(folder, "MEMORY.md")
     try:
-        with open(index, encoding="utf-8") as f:
+        with open(index, encoding="utf-8-sig") as f:
             text = f.read()
     except OSError:
         return
@@ -574,7 +604,7 @@ def _is_change(d):
 
 def load_decisions(project):
     try:
-        with open(decisions_file(project), encoding="utf-8") as f:
+        with open(decisions_file(project), encoding="utf-8-sig") as f:
             data = json.load(f)
     except (OSError, ValueError):
         return []
@@ -584,11 +614,8 @@ def load_decisions(project):
 def _update_decisions(project, change):
     """Rewrite the list under its own lock; ``change(items)`` edits it in place."""
     lock = decisions_file(project)[:-len(".json")] + ".lock"
-    deadline = time.time() + 5
-    while not worker.acquire_lock(lock):
-        if time.time() > deadline:
-            raise OSError("the list of waiting changes is in use")
-        time.sleep(0.05)
+    if not worker.wait_lock(lock):
+        raise OSError("the list of waiting changes is in use")
     try:
         items = load_decisions(project)
         result = change(items)
@@ -647,8 +674,10 @@ def waiting(project):
     return [d for d in load_decisions(project) if d.get("state") == "open"]
 
 
-def due_decisions(project, today):
-    """The waiting changes this session start shows: each once a day, on SHOW_DAYS days."""
+def due_decisions(project, today, fits=lambda due: True):
+    """The waiting changes this session start shows: each once a day, on SHOW_DAYS days. One
+    that ``fits`` says has no room beside the others is not counted as shown: its turn comes
+    at the next session start."""
     def is_due(item):
         shown = item.get("shown") if isinstance(item.get("shown"), list) else []
         return item.get("state") == "open" and today not in shown and len(shown) < SHOW_DAYS
@@ -657,7 +686,10 @@ def due_decisions(project, today):
         return []
 
     def change(items):
-        due = [d for d in items if is_due(d)][:SHOW_AT_ONCE]
+        due = []
+        for d in filter(is_due, items):
+            if len(due) < SHOW_AT_ONCE and (not due or fits(due + [d])):
+                due.append(d)
         for d in due:
             d["shown"] = (d.get("shown") if isinstance(d.get("shown"), list) else []) + [today]
         return [dict(d) for d in due]
@@ -683,7 +715,7 @@ def change_record(dirs, item, agreed=False, dry_run=False):
     scope, path = record_path(dirs, item.get("record"))
     words = (item["quote"], item.get("date") or "?") if scope == "memory" and item.get("quote") else None
     return edit_record(path, history_dir(dirs, scope), item.get("edits") or [], item.get("add") or "",
-                       item.get("fields"), words, agreed, dry_run)
+                       item.get("fields"), words, agreed, dry_run, dirs.project)
 
 
 def _carry_out(dirs, item):
@@ -700,7 +732,7 @@ def _carry_out(dirs, item):
     if SECRET.search(line):
         raise ValueError("looks like it holds a credential")
     try:
-        with open(path, encoding="utf-8") as f:
+        with open(path, encoding="utf-8-sig") as f:
             text = f.read()
         keep_original(path, history_dir(dirs, "rules"))
     except FileNotFoundError:

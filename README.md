@@ -136,7 +136,7 @@ When scribe runs in any project, it creates:
     └── worker.lock      ← PID lock so one extraction worker runs per project
 ```
 
-Shared notes live outside any project, in `~/.claude/scribe/shared/*.md` (created on first run), with their originals in `.history/`. Preferences go to the folder Claude Code keeps its auto memory of the project in (`~/.claude/projects/<project>/memory/`, or where `autoMemoryDirectory` points); with auto memory off, nothing is written there.
+Shared notes live outside any project, in `~/.claude/scribe/shared/*.md` (created on first run), with their originals in `.history/`. `~/.claude/scribe/transcripts.txt` lists the conversations that candidates came from. Preferences go to the folder Claude Code keeps its auto memory of the project in (`~/.claude/projects/<project>/memory/`, or where `autoMemoryDirectory` points); with auto memory off, nothing is written there.
 
 Add to project `.gitignore`:
 
@@ -240,8 +240,9 @@ list). Existing notes without them stay valid. A note named in another note's
 `supersedes:` is hidden from the session-start catalog and from `search` by
 default; `search --include-superseded` shows it as history.
 `python3 scripts/scribe.py --project <dir> lint` checks those fields and
-malformed front matter, and `verify` checks `source:` links — a project-relative
-or absolute path with optional `:line`, an `http(s)://` URL (syntax only), or
+malformed front matter and names notes that cannot be read, and `verify` checks `source:` links — a project-relative
+or absolute path with optional `:line`, `:start-end`, `:line:column` or `#anchor`
+(in a shared note only an absolute one can be checked), an `http(s)://` URL (syntax only), or
 `lore://<session_id>/<chunk_id>` against `~/.lore/lore.db` when it exists. Both
 exit 1 when they find a problem.
 
