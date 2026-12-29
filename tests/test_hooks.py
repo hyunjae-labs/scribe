@@ -208,7 +208,7 @@ class SessionStartLists(Folders):
             for i in range(1, 4)]), encoding="utf-8")
         text = self.context()
         self.assertEqual(text.count("\n- local-"), 40)
-        self.assertIn("scribe: 1 change waits for the user's decision", text)
+        self.assertIn("scribe: 1 record left as it is", text)
 
     def test_the_limit_can_be_lowered_but_not_raised(self):
         for i in range(600):

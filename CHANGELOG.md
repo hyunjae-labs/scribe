@@ -2,6 +2,33 @@
 
 [한국어](CHANGELOG.ko.md) (from 0.9.1)
 
+## [0.11.0] - 2026-12-29
+
+**When something new contradicts an old record, scribe settles it instead of asking you.**
+
+### What was wrong
+
+- When a new lesson contradicted a record, scribe asked you, even if you had just said what holds now. The question came at the end of an unrelated answer and did not say who was asking or why.
+
+### How it is fixed
+
+- The background worker decides: a fact by what the evidence shows, a rule or a decision by your latest words. The original is kept in `.scribe/history/` (shared notes: `.history/` in their folder), as with every change.
+- A rule that forbids something, or a line that quotes you, is replaced only when you yourself said something else later. Claude's own words are not enough.
+- When nothing settles it, the record stays as it is, and Claude tells you once, in one line. You need not answer.
+- Only a line for the project's CLAUDE.md still needs your yes. Claude now says that scribe is asking, what happened and what the line would say, and you can answer "yes, but …".
+
+### Also fixed
+
+- An exception goes right after its rule, not to the end of the record.
+
+### Changed
+
+- `/scribe-review` settles such contradictions too, by the code or your later words. If records need no approval in your project, it no longer asks about them.
+
+### How to update
+
+In a terminal, run `claude plugin marketplace update` and then `claude plugin update scribe@scribe`. In a session that is open, `/reload-plugins` loads it.
+
 ## [0.10.1] - 2026-12-29
 
 **Passwords and tokens are kept out of notes in more forms, and what you type while Claude is working is learned from too.**

@@ -533,7 +533,7 @@ Return ONLY a strict JSON array (no prose, no markdown fence). Each item:
 
 Types:
 - preference: how the person wants the agent to work, write, report or ask, beyond the task at hand. It shows when they say so, and just as much when they correct, reject or complain about something the agent did and the same would be wrong next time. State the general wish, not the one fix. evidence_quote must be the person's own words, from a "user:" turn. A plain request, a question, praise, or a choice about the product is not a preference.
-- decision: a choice about the project or product that later work has to follow, with its reason.
+- decision: a choice about the project or product that later work has to follow, with its reason. When the person made or changed it, quote their own words.
 - pitfall: a non-obvious trap that would cost time again.
 - technique: a way of working that saves much time.
 
@@ -613,6 +613,8 @@ def verify_candidate(cand, slice_norm, project, lore_db=None, own=()):
       (MIN_QUOTE), is kept but marked evidence_verified: false;
     - a preference needs a quote from ``own``, what the user typed: a program's
       notice, pasted text or the agent's own words never become a wish of the user;
+    - ``evidence_by_user`` says whether the quote is from ``own`` and long enough
+      to count; only then may a candidate overrule a rule or the user's older words;
     - a source: that scribe.py verify would call broken is left out; the quote
       carries the lesson, and a wrong path does not undo it.
     """
@@ -628,10 +630,10 @@ def verify_candidate(cand, slice_norm, project, lore_db=None, own=()):
         if not q or q not in slice_norm:
             return None, "evidence_quote not found in transcript"
         verified = record["type"] == "preference" or len(q) + sum(not c.isascii() for c in q) >= MIN_QUOTE
-    if record["type"] == "preference" and (len(_norm_ws(quote)) < MIN_PREFERENCE_QUOTE
-                                           or not any(_norm_ws(quote) in words for words in own)):
+    said = len(_norm_ws(quote)) >= MIN_PREFERENCE_QUOTE and any(_norm_ws(quote) in words for words in own)
+    if record["type"] == "preference" and not said:
         return None, "preference without the user's own words"
-    record["evidence_verified"] = verified
+    record["evidence_verified"], record["evidence_by_user"] = verified, verified and said
     record["source_status"] = check_source(record["source"], project, lore_db)[0] if record["source"] else ""
     if record["source_status"] == "broken":
         record["source"] = ""

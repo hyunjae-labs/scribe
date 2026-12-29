@@ -6,8 +6,10 @@ hold whatever the model answers:
 
 - it replaces text that occurs exactly once, and the original is copied to a
   history folder first;
-- text that forbids something or quotes the user stays as it is. Such a change
-  waits for the user (``scribe.py decide``), and so does every line for CLAUDE.md;
+- text that forbids something or quotes the user stays as it is, unless the caller
+  says that the user ``agreed``: newer words of the user are behind the change
+  (_scribe_curator), or their yes (``scribe.py decide``). Every line for CLAUDE.md
+  waits for that yes;
 - new text in a memory carries the user's words that ask for it;
 - nothing that looks like a credential is written.
 
@@ -33,7 +35,8 @@ MAX_INDEX_LINE = 120    # characters of one line in the memory index
 LOADED_LINES, LOADED_BYTES = 200, 25000  # how much of the index a session starts with
 MAX_QUOTE = 200         # characters of the user's words kept next to a rule
 SHOW_AT_ONCE = 3        # waiting changes shown in one session start
-SHOW_DAYS = 7           # days one is shown on; after that it only waits in `scribe.py decide`
+SHOW_DAYS = 7           # days a line for CLAUDE.md is shown on; after that it only waits in `scribe.py decide`
+TELL_TRIES = 5          # session starts that offer a record left as it is, until one gets to an answer
 MEMORY_TYPES = ("feedback", "user", "project", "reference")
 INSTRUCTION_FILES = ("CLAUDE.MD", "CLAUDE.LOCAL.MD", "AGENTS.MD", "GEMINI.MD")
 SMALL_CHANGE = 200      # characters; a bigger cut may not take more than half of a record
@@ -90,18 +93,23 @@ SAID = re.compile(r"\b(?:user|owner|(?:be)?nutzer(?:in)?|usuari[oa]|utilisat(?:e
                   r"|사용자|원문|ユーザー|用户|用戶", re.I)
 DATED_QUOTE = re.compile(r"%s[\s:,)]{1,3}%s|%s[\s,(]{1,3}%s|\(user, %s:"  # the last one: _backing
                          % (_DATE, _QUOTATION, _QUOTATION, _DATE, _DATE))
+_SAID_ON = re.compile(r"(%s)[\s:,)]{1,3}%s|%s[\s,(]{1,3}(%s)|\(user, (%s):"  # the same, with the date apart
+                      % (_DATE, _QUOTATION, _QUOTATION, _DATE, _DATE))
 _LIST_ITEM = re.compile(r"(?:[-*+]|\d+[.)])\s")
 _FENCE = re.compile(r"(?:```|~~~)[^`]*$")
 _SENTENCE_END = re.compile(r"[.!?。！？][\"”'’)\]*_`]*$")
 
 
 class NeedsUser(Exception):
-    """The change is allowed only after the user agreed to it. ``rules`` are the
-    passages it would change that forbid something or quote the user."""
+    """The change is allowed only when the user is behind it. ``rules`` are the passages
+    it would change that forbid something or quote the user, ``bans`` the headings that
+    forbid something and that new text would stand under."""
 
-    def __init__(self, rules=()):
-        super().__init__("changes %s" % " / ".join(rules) if rules else "removes more than half of the text")
-        self.rules = list(rules)
+    def __init__(self, rules=(), bans=()):
+        super().__init__("new text would stand under \"%s\" and read as forbidden: put it elsewhere"
+                         % "\", \"".join(bans) if bans else "changes %s" % " / ".join(rules) if rules
+                         else "removes more than half of the text")
+        self.rules, self.bans = list(rules), list(bans)
 
 
 # ---------------------------------------------------------------- where things are
@@ -273,6 +281,30 @@ def keep_original(path, folder):
     return copy
 
 
+def known_since(path, folder, rule):
+    """The day since which a record says something: the ``updated:`` of its oldest version, back
+    from now without a gap, that has the passage or description ``rule``. An edit of something
+    else does not make a rule newer."""
+    stem = os.path.splitext(os.path.basename(path))[0]
+    kept = sorted((n for n in (os.listdir(folder) if os.path.isdir(folder) else [])
+                   if n.startswith(stem + ".2") and n.endswith(".bak")), reverse=True)
+    since = ""
+    for name in [""] + kept:
+        version = os.path.join(folder, name) if name else path
+        with open(version, encoding="utf-8-sig") as f:
+            head, body = _split(f.read())
+        meta = core.parse(head)[0]
+        if plain(rule) not in map(plain, passages(body) + [meta.get("description") or ""]):
+            break
+        day = re.match(_DATE, meta.get("updated") or "")
+        stamp = name[len(stem) + 1:]
+        if name:
+            since = day.group() if day else "-".join((stamp[:4], stamp[4:6], stamp[6:8]))
+        else:  # a rule written by hand may have left ``updated:`` as it was
+            since = max(day.group() if day else "", time.strftime("%Y-%m-%d", time.localtime(os.path.getmtime(path))))
+    return since or time.strftime("%Y-%m-%d")
+
+
 def one_line(text):
     return " ".join(str(text or "").split())
 
@@ -328,8 +360,32 @@ def _set_fields(head, fields):
 
 # ---------------------------------------------------------------- changing a record
 
+def plain(passage):
+    return one_line(passage).strip("-*+> ")
+
+
+def says_the_same(short, passage):
+    """Whether a title or a description is the short form of a passage."""
+    words, others = (set(re.findall(r"\w{2,}", text.lower())) for text in (short, passage))
+    return bool(words) and 2 * len(words & others) > len(words)
+
+
+def quotations(text):
+    return re.findall(_QUOTATION, text)
+
+
+def quotes_user(text):
+    return bool(DATED_QUOTE.search(text) or (SAID.search(text) and QUOTED.search(text)))
+
+
+def said_on(text):
+    """The newest date next to a quotation in a passage, or "": another date in it, such as a
+    deadline, does not tell when the user said it."""
+    return max([date for found in _SAID_ON.finditer(text) for date in found.groups() if date] or [""])
+
+
 def is_protected(text):
-    return forbids(text) or bool(DATED_QUOTE.search(text) or (SAID.search(text) and QUOTED.search(text)))
+    return forbids(text) or quotes_user(text)
 
 
 def _open_quotation(text):
@@ -374,6 +430,10 @@ def _passages(text):
     return out
 
 
+def passages(text):
+    return [passage for _, _, passage in _passages(text)]
+
+
 def lost_protected(old, new):
     """The passages of ``old`` that forbid something or quote the user and that ``new``
     does not have as often, in the same place, any more."""
@@ -390,15 +450,19 @@ def _under_a_ban(old, new):
     under: there a plain fact would read as one more thing not to do."""
     before = _passages(old)
     kept, bans = collections.Counter(before), [passage for _, _, passage in before if forbids(passage)]
+    if before and before[0][2].startswith("# ") and before[0][2] in bans:  # the title: nothing stands elsewhere
+        bans.remove(before[0][2])
     added = [place for place, times in collections.Counter(_passages(new)).items() if times > kept[place]]
     return [ban for ban in dict.fromkeys(bans) if any(ban in place[0] or ban in place[1] for place in added)]
 
 
-def _removes_most(old, new):
+def _removes_most(old, new, besides=()):
+    """Whether more than half of a text goes, not counting the passages ``besides``."""
     def size(words):
         return sum(len(word) * times for word, times in words.items())
 
     old, new = collections.Counter(old.split()), collections.Counter(new.split())
+    old -= collections.Counter(" ".join(besides).split())
     return size(old - new) > max(SMALL_CHANGE, size(old) / 2)
 
 
@@ -408,6 +472,23 @@ def _backing(quote, date):
     if len(quote) > MAX_QUOTE:
         quote = quote[:MAX_QUOTE - 1].rstrip() + "…"
     return ' (user, %s: "%s")' % (date, quote)
+
+
+def has_words(text, words):
+    return '"%s' % one_line(words[0])[:MAX_QUOTE - 1] in one_line(text)
+
+
+def put_words(text, before, words):
+    """The text with the user's (quote, date) behind its first line that is not in ``before``
+    and can hold them, or "" when there is none."""
+    lines, before, code = text.split("\n"), {line.strip() for line in before.split("\n")}, False
+    for i, line in enumerate(lines):
+        fence = bool(_FENCE.match(line.strip()))
+        if line.strip() and not fence and not code and line.strip() not in before and line.strip()[0] not in "|#":
+            lines[i] = line.rstrip() + _backing(*words)
+            return "\n".join(lines)
+        code = code != fence
+    return ""
 
 
 def _edited(body, edits, add, words=None):
@@ -436,16 +517,10 @@ def _edited(body, edits, add, words=None):
     if add:
         out = out.rstrip() + "\n\n" + add + "\n"
     if not words or not (add or any(new for _, _, new in changes)) \
-            or '"%s' % one_line(words[0])[:MAX_QUOTE - 1] in one_line(out):
+            or has_words(out, words):
         return out
-    lines, before, code = out.split("\n"), {line.strip() for line in body.split("\n")}, False
-    for i, line in enumerate(lines):
-        fence = bool(_FENCE.match(line.strip()))
-        if line.strip() and not fence and not code and line.strip() not in before and line.strip()[0] not in "|#":
-            lines[i] = line.rstrip() + _backing(*words)
-            return "\n".join(lines)
-        code = code != fence
-    return out.rstrip() + "\n\n" + _backing(*words).strip() + "\n"  # only a table, code or a heading is new
+    return put_words(out, body, words) \
+        or out.rstrip() + "\n\n" + _backing(*words).strip() + "\n"  # only a table, code or a heading is new
 
 
 def clean_edits(edits):
@@ -459,10 +534,11 @@ def clean_edits(edits):
 
 
 def edit_record(path, history, edits, add="", fields=None, words=None, agreed=False, dry_run=False,
-                project=""):
+                project="", replaces=()):
     """Change one record in place, and its line in the memory index with it. ``fields``
     are front matter keys to set, ``words`` the user's (quote, date) behind the change,
-    ``project`` whose log says when the index could not follow.
+    ``project`` whose log says when the index could not follow, ``replaces`` the protected
+    passages (the description may be one) that may go because the user said something newer.
 
     Raises ValueError when the change does not fit, NeedsUser when it touches a
     protected passage, puts text under a heading that forbids something or removes more
@@ -484,19 +560,21 @@ def edit_record(path, history, edits, add="", fields=None, words=None, agreed=Fa
     if not new.strip():
         raise ValueError("nothing would be left")
     if not agreed:
-        rules = lost_protected(body, new) \
-            or ["%s (new text would stand under it)" % ban for ban in _under_a_ban(body, new)]
-        if rules or _removes_most(body, new):
-            raise NeedsUser(rules)
-        if is_protected(core.parse(head)[0].get("description") or ""):
+        rules = lost_protected(body, new)
+        bans = _under_a_ban(body, new)
+        kept = [rule for rule in rules if rule not in replaces]
+        if kept or bans or _removes_most(body, new, [rule for rule in rules if rule in replaces]):
+            raise NeedsUser(kept and rules, bans)
+        described = core.parse(head)[0].get("description") or ""
+        if is_protected(described) and one_line(described) not in replaces:
             fields.pop("description", None)
     if dry_run:
         return ""
     copy = keep_original(path, history)
     write_text(path, _set_fields(head, fields) + new)
-    if fields.get("description"):
+    if fields.get("description") or replaces:  # the index line may state a rule that goes
         try:
-            _retitle(path, fields["description"], history, agreed)
+            _retitle(path, fields.get("description"), history, agreed, replaces)
         except (OSError, ValueError) as e:  # the record is written: an error here would have it written again
             if project:
                 worker.log_event(project, "records: the memory index line of %s was not changed: %s"
@@ -559,9 +637,11 @@ def write_memory(folder, history, name, kind, title, description, body, words):
     return path
 
 
-def _retitle(path, description, history, agreed):
+def _retitle(path, description, history, agreed, replaces=()):
     """Bring the index line of a changed memory file in step with it (a note has none);
-    a line that forbids something or quotes the user only when the user ``agreed``."""
+    a line that forbids something or quotes the user only when the user ``agreed``, or when
+    it only repeats a passage that ``replaces`` lets go. Without a new ``description`` only
+    what repeats such a passage changes."""
     folder, name = os.path.split(path)
     index = os.path.join(folder, "MEMORY.md")
     try:
@@ -573,9 +653,23 @@ def _retitle(path, description, history, agreed):
     if not row:
         return
     old = text[row[0]:row[1]]
-    if is_protected(old) and not agreed:
+    title = old.partition("[")[2].partition("](")[0]
+    hook = one_line(old.partition("](")[2].partition(")")[2]).strip("—–:- …")
+
+    def goes(part):
+        return any(says_the_same(part, passage) for passage in replaces)
+
+    if is_protected(old) and not agreed and (not (goes(title) or goes(hook)) or any(
+            is_protected(part) and not goes(part) for part in (title, hook))):
         return
-    new = index_line(old.partition("[")[2].partition("](")[0], name, description)
+    stem = os.path.splitext(name)[0].replace("-", " ")
+    if not description:
+        if not any(is_protected(part) and goes(part) for part in (title, hook)):
+            return
+        description = "" if is_protected(hook) and goes(hook) else hook
+    if is_protected(title) and goes(title):
+        title = stem if not is_protected(stem) else _cut(description, 40) or "changed rule"
+    new = index_line(title, name, description)
     if new != old.strip():
         keep_original(index, history)
         write_text(index, text[:row[0]] + new + text[row[1]:])
@@ -619,7 +713,7 @@ def _update_decisions(project, change):
     try:
         items = load_decisions(project)
         result = change(items)
-        old = [d for d in items if d.get("state") == "accepted"][:-50]  # declined ones stay: never asked again
+        old = [d for d in items if d.get("state") in ("accepted", "outdated")][:-50]  # declined ones stay: never asked again
         items = [d for d in items if d not in old]
         if os.path.islink(decisions_file(project)):  # came with a repository: not written through
             os.remove(decisions_file(project))
@@ -633,10 +727,43 @@ def _same(a, b):
     return all((a.get(k) or "") == (b.get(k) or "") for k in ("record", "line", "edits", "add"))
 
 
+def was_declined(project, item, said):
+    """Whether the user declined this change, and not before the day (``said``) of the words
+    that speak for it now."""
+    return any(d.get("state") == "declined" and _same(d, item) and said <= str(d.get("settled") or d.get("t") or "")[:10]
+               for d in load_decisions(project))
+
+
+def close_outdated(dirs, record):
+    """Close changes that were left once their record was changed and they no longer fit or
+    already stand there: there is nothing to tell or to decide any more."""
+    def is_moot(item):
+        edits, add = item.get("edits") or [], one_line(item.get("add"))
+        try:
+            _edited(body, edits, "")
+        except ValueError:
+            return True
+        return (not add or add in one_line(body)) and all(
+            one_line(e["new"]) not in one_line(e["old"]) and one_line(e["new"]) in one_line(body) for e in edits)
+
+    def change(items):
+        for d in items:
+            if is_left(d) and is_moot(d):
+                d["state"] = "outdated"  # its number is not given to another change
+
+    def is_left(item):
+        return item.get("state") == "open" and item.get("record") == record and not item.get("line")
+
+    if any(is_left(d) for d in load_decisions(dirs.project)):
+        with open(record_path(dirs, record)[1], encoding="utf-8-sig") as f:
+            body = _split(f.read())[1]
+        _update_decisions(dirs.project, change)
+
+
 def propose(project, item):
     """Put a change on the user's list. False when it is already there or was declined."""
     def change(items):
-        if any(_same(d, item) for d in items):
+        if any(_same(d, item) and d.get("state") != "outdated" for d in items):
             return False
         number = 1 + max([d["id"] for d in items if type(d.get("id")) is int] or [0])
         items.append(dict(item, id=number, t=worker._now_iso(), state="open", shown=[]))
@@ -674,13 +801,22 @@ def waiting(project):
     return [d for d in load_decisions(project) if d.get("state") == "open"]
 
 
-def due_decisions(project, today, fits=lambda due: True):
-    """The waiting changes this session start shows: each once a day, on SHOW_DAYS days. One
+def due_decisions(project, today, fits=lambda due: True, session=""):
+    """The waiting changes this session start shows: a line for CLAUDE.md once a day on SHOW_DAYS
+    days, a record that was left as it is until ``told`` says that one ``session`` got to an
+    answer with it. One
     that ``fits`` says has no room beside the others is not counted as shown: its turn comes
     at the next session start."""
     def is_due(item):
         shown = item.get("shown") if isinstance(item.get("shown"), list) else []
-        return item.get("state") == "open" and today not in shown and len(shown) < SHOW_DAYS
+        if item.get("state") != "open":
+            return False
+        if item.get("line"):
+            return today not in shown and len(shown) < SHOW_DAYS
+        return not shown and len(offered(item)) < TELL_TRIES
+
+    def offered(item):
+        return item.get("offered") if isinstance(item.get("offered"), list) else []
 
     if not any(is_due(d) for d in load_decisions(project)):
         return []
@@ -691,9 +827,26 @@ def due_decisions(project, today, fits=lambda due: True):
             if len(due) < SHOW_AT_ONCE and (not due or fits(due + [d])):
                 due.append(d)
         for d in due:
-            d["shown"] = (d.get("shown") if isinstance(d.get("shown"), list) else []) + [today]
+            if d.get("line"):
+                d["shown"] = (d.get("shown") if isinstance(d.get("shown"), list) else []) + [today]
+            else:
+                d["offered"] = offered(d) + [str(session)]
         return [dict(d) for d in due]
     return _update_decisions(project, change)
+
+
+def told(project, session, today):
+    """A turn of this session is over: the records it was given to tell of count as shown."""
+    def is_told(item):
+        return item.get("state") == "open" and not item.get("line") and not item.get("shown") \
+            and isinstance(item.get("offered"), list) and str(session) in item["offered"]
+
+    def change(items):
+        for d in filter(is_told, items):
+            d["shown"] = [today]
+
+    if any(is_told(d) for d in load_decisions(project)):
+        _update_decisions(project, change)
 
 
 def record_path(dirs, record):
@@ -710,18 +863,21 @@ def record_path(dirs, record):
     return scope, path
 
 
-def change_record(dirs, item, agreed=False, dry_run=False):
+def change_record(dirs, item, agreed=False, dry_run=False, replaces=()):
     """Carry out one change of a record, as the curator puts it. Returns the kept original."""
     scope, path = record_path(dirs, item.get("record"))
     words = (item["quote"], item.get("date") or "?") if scope == "memory" and item.get("quote") else None
     return edit_record(path, history_dir(dirs, scope), item.get("edits") or [], item.get("add") or "",
-                       item.get("fields"), words, agreed, dry_run, dirs.project)
+                       item.get("fields"), words, agreed, dry_run, dirs.project, replaces)
 
 
 def _carry_out(dirs, item):
     """What the user agreed to; returns the changed file."""
     if not item.get("line"):
-        change_record(dirs, item, agreed=True)
+        fields = item.get("fields") or {}
+        if "updated" in fields:  # a rule is as old as the user's yes
+            fields = dict(fields, updated=time.strftime("%Y-%m-%d"))
+        change_record(dirs, dict(item, fields=fields), agreed=True)
         return record_path(dirs, item.get("record"))[1]
     path = next((p for p in _project_rule_files(dirs.project) if dirs.label(p) == item.get("record")), "")
     if not path:
@@ -765,6 +921,6 @@ def settle(dirs, numbers, accept):
                     continue
             else:
                 out.append("%s: dropped, will not be proposed again." % number)
-            item["state"] = "accepted" if accept else "declined"
+            item["state"], item["settled"] = "accepted" if accept else "declined", time.strftime("%Y-%m-%d")
     _update_decisions(dirs.project, change)
     return out, ok

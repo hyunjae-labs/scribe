@@ -38,6 +38,7 @@ class RecordsBase(base.WorkerBase):
             "verified: true\n---\n\nRun the release script with --fast.\n\n"
             "Do not deploy on Friday.\n\n"
             "Ask before a rollback (user, 2026-01-02: \"tell me before you roll back\").\n", encoding="utf-8")
+        os.utime(str(self.note), (1767312000, 1767312000))  # 2026-01-02
 
     def memory(self):
         """An auto memory folder with one entry, where Claude Code keeps it."""
@@ -258,7 +259,8 @@ class EditRecord(RecordsBase):
             self.note.write_text(body, encoding="utf-8")
             with self.assertRaises(records.NeedsUser, msg=body) as asked:
                 self.edit(add=add)
-            self.assertIn("new text would stand under it", asked.exception.rules[0])
+            self.assertEqual((asked.exception.rules, len(asked.exception.bans)), ([], 1))
+            self.assertIn("put it elsewhere", str(asked.exception))
             self.assertEqual(self.note.read_text(encoding="utf-8"), body)
         self.note.write_text("Never:\n\n- push on Friday\n- delete the backups\n", encoding="utf-8")
         with self.assertRaises(records.NeedsUser):  # also by an edit that keeps the old items
@@ -536,8 +538,8 @@ class RefusedAnswer(RecordsBase):
                  "new memory/short-answers: a memory named short-answers exists"),
                 (self.FACT, {"action": "edit", "record": "project/unknown", "add": "More."},
                  "edit project/unknown: a record that was not shown"),
-                (self.FACT, {"action": "ask", "record": "memory/unknown", "add": "More."},
-                 "ask memory/unknown: memory needs the user's own words"),  # what still holds once it is shown
+                (self.FACT, {"action": "leave", "record": "memory/unknown", "add": "More."},
+                 "leave memory/unknown: memory needs the user's own words"),  # what still holds once it is shown
                 (wish, {"action": "edit", "record": "memory/short-answers", "edits": [{"old": "no such text", "new": "x"}]},
                  "edit memory/short-answers: the text to replace occurs 0 times"),
                 (self.FACT, {"action": "claude_md", "line": "x" * 400}, "claude_md: not one line of at most 300"),
@@ -615,13 +617,19 @@ class RefusedAnswer(RecordsBase):
 class UserDecides(RecordsBase):
     LINE = {"items": [1], "action": "claude_md", "line": "Release only with `make release`.", "reason": "missed twice"}
     RULE = {"items": [1], "action": "edit", "record": "shared/deploy-steps", "reason": "Friday is fine now",
-            "edits": [{"old": "Do not deploy on Friday.", "new": "Deploy on any day."}]}
+            "edits": [{"old": "Do not deploy on Friday.", "new": "Deploy on any day."}],
+            "overrides": ["Do not deploy on Friday."]}
+    SAID = {"type": "decision", "name": "friday", "evidence_quote": "we can deploy on Fridays now", "evidence_by_user": True}
+    LEFT = "scribe: 1 record left as it is"
 
     def session_start(self, **env):
         proc = base.run_hook("session-start", self.project, self.shared, env_extra=env,
                              stdin=json.dumps({"session_id": "s", "source": "startup"}))
         self.assertEqual(proc.returncode, 0, proc.stderr)
         return proc.stdout and json.loads(proc.stdout)["hookSpecificOutput"]["additionalContext"]
+
+    def stop(self):
+        base.run_hook("stop", self.project, self.shared, stdin=json.dumps({"session_id": "s"}))
 
     def test_a_line_for_claude_md_waits_and_never_goes_to_the_global_one(self):
         (self.base / "config").mkdir(exist_ok=True)
@@ -652,7 +660,7 @@ class UserDecides(RecordsBase):
         self.decided([{"name": "one"}], [self.LINE])
         listed = self.decide().stdout
         self.assertIn("1. add to AGENTS.md:", listed)
-        self.assertIn("the user's own yes or no", listed.splitlines()[-1])  # the last thing Claude reads
+        self.assertIn("needs the user's own yes or no", listed.splitlines()[-1])  # the last thing Claude reads
         (self.project / "CLAUDE.md").write_text("# Mine\n", encoding="utf-8")
         self.assertIn("1: done, AGENTS.md", self.decide("--accept", "1").stdout)
         self.assertEqual(agents.read_text(encoding="utf-8"), "# Agents\nRelease only with `make release`.\n")
@@ -714,12 +722,13 @@ class UserDecides(RecordsBase):
             records.propose(str(self.project), {"record": "shared/note-%d" % i, "edits": edits, "why": "w"})
         for i in range(3):  # each start of the day shows the next one
             text = self.session_start()
-            self.assertIn("1 change waits", text)
+            self.assertIn(self.LEFT, text)
             self.assertIn("%d. in shared/note-%d," % (i + 1, i), text)
             self.assertIn("— w", text)  # whole
-            self.assertEqual([len(d["shown"]) for d in records.load_decisions(str(self.project))],
+            self.assertEqual([len(d.get("offered") or []) for d in records.load_decisions(str(self.project))],
                              [1] * (i + 1) + [0] * (2 - i))
-        self.assertNotIn("waits", self.session_start())
+            self.stop()  # an answer is over
+        self.assertNotIn("left as", self.session_start())
 
     def test_an_answer_while_the_list_is_in_use_says_so(self):
         records.propose(str(self.project), {"record": "CLAUDE.md", "line": "x"})
@@ -752,7 +761,8 @@ class UserDecides(RecordsBase):
         long = "The script builds, checks and uploads. " * 9
         self.note.write_text("---\nname: deploy-steps\ndescription: deploy steps release script\n---\n\n" + long
                              + "\n\nNever skip the checks.\n", encoding="utf-8")
-        self.decided([{"name": "one"}], [dict(self.RULE, edits=[{"old": long + "\n\nNever skip the checks.", "new": long}])])
+        self.decided([{"name": "one"}], [dict(self.RULE, overrides=["Never skip the checks."],
+                                                  edits=[{"old": long + "\n\nNever skip the checks.", "new": long}])])
         self.assertIn('This changes: "Never skip the checks."', self.session_start())
 
     def test_a_declined_change_stays_declined(self):
@@ -765,9 +775,333 @@ class UserDecides(RecordsBase):
         self.assertFalse(records.propose(str(self.project), item(0)))
         self.assertLess(len(records.load_decisions(str(self.project))), 60)
 
-    def test_a_rule_changes_only_after_the_user_said_yes(self):
+    def test_a_rule_gives_way_to_newer_words_of_the_user(self):
         before = self.note.read_text(encoding="utf-8")
-        self.assertEqual(self.decided([{"name": "one"}], [self.RULE])["ask"], 1)
+        self.assertEqual(self.decided([self.SAID], [self.RULE])["edit"], 1)
+        self.assertIn('"evidence_by_user": true', self.prompt)
+        text = self.note.read_text(encoding="utf-8")
+        self.assertIn("\nDeploy on any day.\n", text)  # a note may be public: no quote where none stood
+        self.assertNotIn("Do not deploy on Friday.", text)
+        self.assertIn('"tell me before you roll back"', text)
+        log = json.loads((self.scribe / "auto_notes.jsonl").read_text(encoding="utf-8"))
+        self.assertEqual(log["overrides"], ["Do not deploy on Friday."])
+        self.assertEqual(Path(log["original"]).read_text(encoding="utf-8"), before)
+        self.assertEqual(self.session_start().count("scribe: 1"), 0)  # nothing to ask or tell
+
+    def test_the_users_older_words_are_replaced_by_the_newer_ones(self):
+        change = dict(self.RULE, edits=[{"old": "Ask before a rollback (user, 2026-01-02: \"tell me before you roll back\").",
+                                         "new": "Roll back at once and report it."}],
+                      overrides=["Ask before a rollback (user, 2026-01-02: \"tell me before you roll back\")."])
+        said = dict(self.SAID, evidence_quote="just roll back, tell me after")
+        old = self.note.read_text(encoding="utf-8")
+        self.assertEqual(self.decided([dict(said, date="2026-01-01")], [change])["leave"], 1)  # read late, said earlier
+        self.assertEqual(self.note.read_text(encoding="utf-8"), old)
+        self.assertEqual(self.decided([said], [change])["edit"], 1)
+        text = self.note.read_text(encoding="utf-8")
+        self.assertIn('Roll back at once and report it. (user, 2026-02-03: "just roll back, tell me after")\n', text)
+        self.assertNotIn("tell me before", text)
+
+    def test_a_rule_never_goes_by_accident(self):
+        old = self.note.read_text(encoding="utf-8")
+        for named in (None, [], "", ["Do"], ["Run the release script with --fast."], [["x"]], {"a": 1}):
+            self.assertEqual(sum(self.decided([self.SAID], [dict(self.RULE, overrides=named)]).values()), 0, named)
+            self.assertIn("Do not deploy on Friday.", self.left()[0]["refused"][0]["why"])
+        both = dict(self.RULE, edits=[{"old": "Do not deploy on Friday.\n\nAsk before a rollback (user, 2026-01-02: "
+                                              "\"tell me before you roll back\").", "new": "Deploy on any day."}])
+        self.assertEqual(sum(self.decided([self.SAID], [both]).values()), 0)  # the second one is not named
+        self.assertIn("Ask before a rollback", self.left()[0]["refused"][0]["why"])
+        self.assertEqual(self.note.read_text(encoding="utf-8"), old)
+
+    def test_text_that_would_stand_under_a_ban_goes_elsewhere(self):
+        self.note.write_text("---\nname: deploy-steps\ndescription: deploy steps release script\n---\n\n"
+                             "Deploy.\n\n## Never do this\n\n- push on Friday\n", encoding="utf-8")
+        add = {"items": [1], "action": "edit", "record": "shared/deploy-steps", "add": "Run the smoke test."}
+        self.assertEqual(sum(self.decided([self.SAID], [add]).values()), 0)
+        self.assertIn("put it elsewhere", self.left()[0]["refused"][0]["why"])
+        self.assertEqual(records.waiting(str(self.project)), [])
+
+    def test_what_nothing_settles_is_told_once_and_not_asked(self):
+        self.decided([{"name": "one"}], [dict(self.RULE, action="leave")])
+        shown = self.session_start()
+        self.assertIn(self.LEFT, shown)
+        self.assertIn("It is no question", shown)
+        self.assertNotIn("yes or no", shown)
+        self.assertIn(self.LEFT, self.session_start())  # the session was closed before an answer
+        self.stop()
+        self.assertEqual(records.due_decisions(str(self.project), "2099-01-01"), [])  # not on another day either
+        self.decided([{"name": "one"}], [self.LINE])
+        shown = self.session_start()
+        self.assertIn("comes from scribe", shown)
+        self.assertIn("a yes with a condition", shown)
+        self.assertNotIn("left as", shown)
+        for day in range(2, 2 + records.SHOW_DAYS - 1):
+            self.assertEqual(len(records.due_decisions(str(self.project), "2099-01-%02d" % day)), 1)
+        self.assertEqual(records.due_decisions(str(self.project), "2099-02-01"), [])
+
+    def test_a_notice_that_never_gets_to_an_answer_ends(self):
+        self.decided([{"name": "one"}], [dict(self.RULE, action="leave")])
+        shown = [bool(records.due_decisions(str(self.project), "2099-01-01", session="s%d" % i)) for i in range(9)]
+        self.assertEqual(shown.count(True), records.TELL_TRIES)
+
+    def write(self, body, description="deploy steps release script", updated="2026-01-01"):
+        self.note.write_text("---\nname: deploy-steps\ndescription: %s\nupdated: %s\n---\n\n%s"
+                             % (records.scalar(description), updated, body), encoding="utf-8")
+        os.utime(str(self.note), (1767312000, 1767312000))  # 2026-01-02
+
+    def lift(self, body, old, new, *named, cands=None, items=(1,), then=None, **front):
+        """The counts after an answer replaced ``old`` in a note with this body."""
+        self.write(body, **front)
+        extra = {"description": then} if then else {}
+        return self.decided(cands or [self.SAID], [dict(
+            {"items": list(items), "action": "edit", "record": "shared/deploy-steps", "reason": "r",
+             "edits": [{"old": old, "new": new}], "overrides": list(named)}, **extra)])
+
+    def refused(self):
+        return self.left()[0]["refused"][0]["why"]
+
+    def test_what_is_allowed_now_does_not_stand_under_the_ban(self):
+        body = "Deploy.\n\n## Never do this\n\n- push on Friday\n- delete the backups\n"
+        self.assertEqual(sum(self.lift(body, "- push on Friday", "- Pushing on Friday is fine", "- push on Friday").values()), 0)
+        self.assertIn("put it elsewhere", self.refused())
+        self.assertEqual(self.lift(body, "- push on Friday\n", "", "- push on Friday")["edit"], 1)
+        self.assertNotIn("Friday", self.note.read_text(encoding="utf-8"))
+        # nor does it wait on the list, where a yes would put it there
+        self.write(body)
+        self.assertEqual(sum(self.decided([{"name": "one"}], [
+            {"items": [1], "action": "leave", "record": "shared/deploy-steps", "add": "- Run the smoke test."}]).values()), 0)
+        self.assertEqual(records.waiting(str(self.project)), [])
+
+    def test_a_rule_is_named_whole(self):
+        for body, name, done in (
+                ("Never deploy on Friday, never skip checks.\n", "Never deploy on Friday", False),
+                ("Never push to main.\n", "Never push to main. Never on Friday.", False),
+                ("> Never push\n> to the main branch.\n", "> Never push\n> to the main branch.", True),
+                ("- **Never** push to main.\n", "**Never** push to main.", True)):
+            counts = self.lift(body, body.strip(), "Push at any time.", name)
+            self.assertEqual(counts["edit"], int(done), body)
+
+    def test_the_words_behind_a_rule_are_of_the_candidate_that_lifts_it(self):
+        cands = [{"name": "one", "evidence_quote": "Friday deploys work fine"},
+                 dict(self.SAID, name="two", evidence_quote="use the new release script")]
+        args = ("Do not deploy on Friday.\n", "Do not deploy on Friday.", "Deploy on any day.")
+        named = lambda by: {"text": "Do not deploy on Friday.", "by": by}
+        self.assertEqual(self.lift(*args, named(1), cands=cands, items=(1, 2))["leave"], 2)
+        for wrong in ("Do not deploy on Friday.", named(None), named(3), named("2"), named(True)):  # by whom is not clear
+            self.assertEqual(sum(self.lift(*args, wrong, cands=cands, items=(1, 2)).values()), 0, wrong)
+        self.assertEqual(self.lift(*args, named(2), cands=cands, items=(1, 2))["edit"], 2)
+
+    def test_only_newer_words_lift_a_rule(self):
+        rule, new = "Do not deploy on Friday.", "Deploy on any day."
+        self.assertEqual(self.lift(rule + "\n", rule, new, rule, updated="2026-02-04")["leave"], 1)  # said on 02-03
+        self.assertEqual(self.lift(rule + "\n", rule, new, rule, updated="2026-02-03")["edit"], 1)
+        due = "Do not renew the certificate before 2027-03-01."  # no day on which it was said
+        self.assertEqual(self.lift(due + "\n", due, "Renew it now.", due)["edit"], 1)
+
+    def test_the_new_quote_stands_where_the_old_one_stood(self):
+        old = "Ask before a rollback (user, 2026-01-02: \"tell me before you roll back\")."
+        self.write("The port is 80.\n\n" + old + "\n")
+        self.assertEqual(self.decided([dict(self.SAID, evidence_quote="just roll back, tell me after")], [
+            {"items": [1], "action": "edit", "record": "shared/deploy-steps", "overrides": [old],
+             "edits": [{"old": "port is 80", "new": "port is 81"}, {"old": old, "new": "Roll back at once.\nReport it."}]}])["edit"], 1)
+        self.assertTrue(self.note.read_text(encoding="utf-8").endswith(
+            'The port is 81.\n\nRoll back at once. (user, 2026-02-03: "just roll back, tell me after")\nReport it.\n'))
+
+    def test_a_description_that_is_a_rule_goes_only_when_it_is_named(self):
+        rule, desc = "Do not deploy on Friday.", "Never force-push main, never deploy on Friday"
+        args = dict(description=desc, then="Never force-push main")
+        self.assertEqual(sum(self.lift(rule + "\n", rule, "Deploy on any day.", rule, **args).values()), 0)
+        self.assertIn("the description forbids something", self.refused())
+        self.assertIn(rule, self.note.read_text(encoding="utf-8"))
+        self.assertEqual(self.lift(rule + "\n", rule, "Deploy on any day.", rule, desc, **args)["edit"], 1)
+        self.assertIn("description: Never force-push main\n", self.note.read_text(encoding="utf-8"))
+
+    def test_the_index_line_of_a_memory_follows_a_lifted_rule(self):
+        folder, rule = self.memory(), "Never start with the reasons"
+        memory = folder / "short-answers.md"
+        text = "---\nname: short-answers\ndescription: %s\n---\n\n%s (user, 2026-01-02: \"answer first\").\n" % (rule, rule)
+        said = dict(self.SAID, type="preference", description="start with the reasons, not the answer", evidence_quote="give me the reasons first")
+        change = {"items": [1], "action": "edit", "record": "memory/short-answers", "description": "reasons first",
+                  "edits": [{"old": text.splitlines()[-1], "new": "Start with the reasons."}],
+                  "overrides": [text.splitlines()[-1], rule]}
+        for hook, after in ((rule, "reasons first"), ("never use tables", "never use tables")):
+            memory.write_text(text, encoding="utf-8")
+            (folder / "MEMORY.md").write_text("- [Short answers](short-answers.md) — %s\n" % hook, encoding="utf-8")
+            self.assertEqual(self.decided([said], [change])["edit"], 1)
+            self.assertIn('Start with the reasons. (user, 2026-02-03: "give me the reasons first")',
+                          memory.read_text(encoding="utf-8"))
+            self.assertEqual((folder / "MEMORY.md").read_text(encoding="utf-8"),
+                             "- [Short answers](short-answers.md) — %s\n" % after)
+
+    def test_a_description_needs_the_users_words_too(self):
+        rule, desc = "Do not deploy on Friday.", "Never force-push main"
+        cands = [{"name": "one", "evidence_quote": "force-push works fine here"}, dict(self.SAID, name="two")]
+        by = lambda text, n: {"text": text, "by": n}
+        self.assertEqual(sum(self.lift(rule + "\n", rule, "Deploy on any day.", by(rule, 2), by(desc, 1), cands=cands,
+                                       items=(1, 2), description=desc, then="Deploying").values()), 0)
+        self.assertIn(desc, self.note.read_text(encoding="utf-8"))
+        # repeated, it stays; and it goes with the words behind it when the body has no rule
+        self.assertEqual(self.lift(rule + "\n", rule, "Deploy on any day.", rule, description=desc, then=desc)["edit"], 1)
+        self.assertIn(desc, self.note.read_text(encoding="utf-8"))
+        self.assertEqual(self.lift("Deploys go out Monday to Thursday.\n", "Monday to Thursday", "on any day", "Never deploy on Friday",
+                                   description="Never deploy on Friday", then="when we deploy")["edit"], 1)
+        self.assertIn("description: when we deploy\n", self.note.read_text(encoding="utf-8"))
+
+    def test_a_number_on_the_list_is_never_given_twice(self):
+        self.decided([{"name": "one"}], [dict(self.RULE, action="leave")])
+        self.decided([self.SAID], [self.RULE])  # settled: number 1 is off the list
+        self.decided([{"name": "one"}], [self.LINE])
+        self.assertEqual([d["id"] for d in records.waiting(str(self.project))], [2])
+        self.assertEqual(self.decide("--accept", "1").returncode, 1)
+
+    def test_a_left_change_that_was_made_is_closed(self):
+        self.write("Deploys are manual.\n")
+        change = {"items": [1], "record": "shared/deploy-steps", "reason": "r",
+                  "edits": [{"old": "Deploys are manual.", "new": "Deploys are manual.\nHotfixes deploy on their own."}]}
+        self.decided([{"name": "one"}], [dict(change, action="leave")])
+        self.decided([{"name": "one"}], [{"items": [1], "action": "edit", "record": "shared/deploy-steps", "add": "Port 80."}])
+        self.assertEqual(len(records.waiting(str(self.project))), 1)
+        self.decided([{"name": "one"}], [dict(change, action="edit")])
+        self.assertEqual(records.waiting(str(self.project)), [])
+
+    def test_another_edit_does_not_make_a_rule_newer(self):
+        self.decided([{"name": "one"}], [{"items": [1], "action": "edit", "record": "shared/deploy-steps", "add": "Port 80."}])
+        self.assertIn("updated: %s" % time.strftime("%Y"), self.note.read_text(encoding="utf-8"))
+        self.assertEqual(self.decided([self.SAID], [self.RULE])["edit"], 1)
+
+    def test_a_rule_the_user_agreed_to_is_as_old_as_the_yes(self):
+        records.propose(str(self.project), {"record": "shared/deploy-steps", "add": "Never deploy at night.",
+                                            "fields": {"updated": "2026-01-15"}})
+        self.decide("--accept", "1")
+        self.assertIn("updated: %s\n" % time.strftime("%Y-%m-%d"), self.note.read_text(encoding="utf-8"))
+
+    def test_the_day_something_was_said(self):
+        for text, day in (('Never deploy (원문: "no deploys until 2027-03-01", 2026-10-01).', "2026-10-01"),
+                          ('"since 2026-01-01 never push to main" (2026-12-20)', "2026-12-20"),
+                          ('Ask (user, 2026-02-03: "from 2028-01-01 on")', "2026-02-03"), ("Not before 2027-03-01.", "")):
+            self.assertEqual(records.said_on(text), day, text)
+
+    def test_the_new_quote_finds_its_place(self):
+        rule = "Ask before a rollback (user, 2026-01-02: \"tell me before you roll back\")."
+        said = dict(self.SAID, evidence_quote="just roll back")
+        behind = ' (user, 2026-02-03: "just roll back")'
+        for body, old, new, add, after in (
+                ("## Rollback\n\n%s\n" % rule, "## Rollback\n\n" + rule, "## Rollback\n\nRoll back.", "", "## Rollback\n\nRoll back.%s\n"),
+                ("Port 80.\n\n%s\n" % rule, rule, "", "Roll back at once.", "Port 80.\n\nRoll back at once.%s\n"),
+                (rule + "\n", rule, "On a failure, just roll back and report it.", "", "On a failure, just roll back and report it.%s\n")):
+            self.write(body)
+            self.assertEqual(self.decided([said], [{"items": [1], "action": "edit", "record": "shared/deploy-steps",
+                                                    "overrides": [rule], "edits": [{"old": old, "new": new}], "add": add}])["edit"], 1)
+            self.assertTrue(self.note.read_text(encoding="utf-8").endswith("\n---\n\n" + after % behind), body)
+
+    def test_a_memory_gets_the_words_that_lifted_the_rule(self):
+        folder, rule = self.memory(), "Never start with the reasons."
+        (folder / "short-answers.md").write_text("---\nname: short-answers\ndescription: answer first\n---\n\n%s\n" % rule,
+                                                 encoding="utf-8")
+        os.utime(str(folder / "short-answers.md"), (1767312000, 1767312000))  # 2026-01-02
+        (folder / "MEMORY.md").write_text("- [Never start with the reasons](short-answers.md) — answer first\n", encoding="utf-8")
+        cands = [dict(self.SAID, type="preference", description="answer first", evidence_quote=q)
+                 for q in ("keep answers short", "give me the reasons first")]
+        self.assertEqual(self.decided(cands, [
+            {"items": [1, 2], "action": "edit", "record": "memory/short-answers", "description": "reasons first",
+             "edits": [{"old": rule, "new": "Start with the reasons."}], "overrides": [{"text": rule, "by": 2}]}])["edit"], 2)
+        text = (folder / "short-answers.md").read_text(encoding="utf-8")
+        self.assertIn('Start with the reasons. (user, 2026-02-03: "give me the reasons first")\n', text)
+        self.assertNotIn("keep answers short", text)
+        self.assertEqual((folder / "MEMORY.md").read_text(encoding="utf-8"),
+                         "- [short answers](short-answers.md) — reasons first\n")
+
+    def test_a_declined_fact_stays_declined(self):
+        change = {"items": [1], "record": "shared/deploy-steps", "edits": [{"old": "with --fast", "new": "with --slow"}], "reason": "r"}
+        self.decided([{"name": "one"}], [dict(change, action="leave")])
+        self.decide("--drop", "1")
+        self.assertEqual(self.decided([{"name": "one"}], [dict(change, action="edit")])["drop"], 1)
+        self.assertIn("with --fast", self.note.read_text(encoding="utf-8"))
+
+    def test_lifting_a_rule_does_not_take_the_rest_along(self):
+        rule, facts = "Do not deploy on Friday.", "\n".join("Step %d copies one folder." % i for i in range(60))
+        self.assertEqual(sum(self.lift(rule + "\n" + facts + "\n", rule + "\n" + facts, "Deploy on any day.", rule).values()), 0)
+        self.assertIn("more than half", self.refused())
+        self.assertIn("Step 59", self.note.read_text(encoding="utf-8"))
+
+    def test_the_title_of_a_memory_does_not_keep_the_rule(self):
+        folder = self.memory()
+        rule = 'Never amend a commit that was pushed (user, 2026-01-02: "leave my commits alone").'
+        for name, title, after in (("amend-commits", "Never amend commits", "amend commits"),
+                                   ("never-amend-commits", "Never amend commits", "amending a commit"),
+                                   ("amend-commits", "Never use tables", "Never use tables")):
+            for old in folder.iterdir():
+                old.unlink()
+            (folder / (name + ".md")).write_text("---\nname: x\ndescription: amending a commit\n---\n\n%s\n" % rule, encoding="utf-8")
+            (folder / "MEMORY.md").write_text("- [%s](%s.md) — amending a commit\n" % (title, name), encoding="utf-8")
+            said = dict(self.SAID, type="preference", description="amending a commit", evidence_quote="amend it, that is fine")
+            self.assertEqual(self.decided([said], [
+                {"items": [1], "action": "edit", "record": "memory/" + name, "overrides": [rule],
+                 "edits": [{"old": rule, "new": "Amend when it helps."}]}])["edit"], 1)
+            self.assertEqual((folder / "MEMORY.md").read_text(encoding="utf-8"),
+                             "- [%s](%s.md) — amending a commit\n" % (after, name))
+
+    def test_an_index_line_without_the_rule_stays_as_it_is(self):
+        folder, rule = self.memory(), 'Never deploy on Friday (user, 2026-01-02: "no Friday deploys").'
+        said = dict(self.SAID, type="preference", description="release timing deploy on Friday")
+        for described in ("description: Release timing, never deploy on Friday\n", "description: Release timing\n"):
+            (folder / "short-answers.md").write_text("---\nname: short-answers\n%s---\n\n%s\n" % (described, rule), encoding="utf-8")
+            index = "- [Releases](short-answers.md) — when to deploy\n"
+            (folder / "MEMORY.md").write_text(index, encoding="utf-8")
+            counts = self.decided([said], [
+                {"items": [1], "action": "edit", "record": "memory/short-answers", "overrides": [rule],
+                 "description": described[13:].strip() if "never" in described else "", "edits": [{"old": rule, "new": "Deploy on any day."}]}])
+            self.assertEqual(counts["edit"], 1, described)
+            self.assertEqual((folder / "MEMORY.md").read_text(encoding="utf-8"), index)
+
+    def test_a_quote_over_two_lines_of_a_block_quote_can_go(self):
+        rule = '> Never deploy (user, 2026-01-02: "no deploys\n> on Friday").'
+        self.assertEqual(self.lift(rule + "\n", rule, "Deploy on any day.", rule)["edit"], 1)
+        self.assertIn('Deploy on any day. (user, 2026-02-03: "we can deploy on Fridays now")', self.note.read_text(encoding="utf-8"))
+
+    def test_the_old_quote_does_not_stay_beside_the_new_one(self):
+        rule = 'Never deploy on Friday (user, 2026-01-02: "no Friday deploys").'
+        self.assertEqual(sum(self.lift(rule + "\n", "Never deploy on Friday", "Deploy on any day", rule).values()), 0)
+        self.assertIn("replace the whole line", self.refused())
+
+    def test_a_note_whose_title_is_a_ban_can_grow(self):
+        self.write("# Never force-push main\n\nIt drops the work of others.\n")
+        self.assertEqual(self.decided([{"name": "one"}], [
+            {"items": [1], "action": "edit", "record": "shared/deploy-steps", "add": "Use a revert commit."}])["edit"], 1)
+
+    def test_a_rule_written_by_hand_is_as_new_as_the_file(self):
+        rule = "Do not deploy on Friday."
+        self.write(rule + "\n")
+        os.utime(str(self.note))
+        self.assertEqual(self.decided([self.SAID], [self.RULE])["leave"], 1)
+
+    def test_a_quote_about_something_else_does_not_date_the_description(self):
+        body = 'Ask before a rollback (user, 2026-01-02: "tell me before you roll back").\n\nPort 80.\n'
+        args = dict(updated="2026-12-01", description="Never deploy on Friday", then="when we deploy")
+        self.assertEqual(self.lift(body, "Port 80.", "Port 81.", "Never deploy on Friday", **args)["edit"], 1)
+        self.assertIn("description: Never deploy on Friday\n", self.note.read_text(encoding="utf-8"))
+
+    def test_a_short_list_still_names_the_change(self):
+        self.decided([{"name": "one"}], [dict(self.RULE, action="leave")])
+        shown = self.session_start(SCRIBE_CATALOG_BUDGET="2400")
+        self.assertIn(self.LEFT, shown)
+        self.assertIn('replace "Do not deploy on Friday." with "Deploy on any day."', shown)
+
+    def test_what_was_settled_meanwhile_is_not_told(self):
+        self.decided([{"name": "one"}], [dict(self.RULE, action="leave")])
+        self.decided([{"name": "one"}], [{"items": [1], "action": "leave", "record": "shared/deploy-steps",
+                                          "edits": [{"old": "with --fast", "new": "with --slow"}], "reason": "r"}])
+        self.assertEqual(self.decided([self.SAID], [self.RULE])["edit"], 1)
+        self.assertEqual([d["edits"][0]["new"] for d in records.waiting(str(self.project))], ["with --slow"])
+
+    def test_a_no_holds_until_the_user_says_otherwise(self):
+        self.decided([{"name": "one"}], [self.RULE])
+        self.decide("--drop", "1")
+        self.assertEqual(self.decided([self.SAID], [self.RULE])["drop"], 1)
+        self.assertEqual(self.decided([dict(self.SAID, date="2099-01-01")], [self.RULE])["edit"], 1)
+
+    def test_without_the_users_words_a_rule_stays(self):
+        before = self.note.read_text(encoding="utf-8")
+        self.assertEqual(self.decided([{"name": "one"}], [self.RULE])["leave"], 1)
         self.assertEqual(self.note.read_text(encoding="utf-8"), before)
         out = self.decide().stdout
         self.assertIn('1. in shared/deploy-steps, replace "Do not deploy on Friday." with "Deploy on any day." '
@@ -783,13 +1117,14 @@ class UserDecides(RecordsBase):
         self.decided([{"name": "one"}], [self.RULE])
         self.assertIn("1: dropped", self.decide("--drop", "1").stdout)
         self.assertEqual(self.decided([{"name": "one"}], [self.RULE])["drop"], 1)
+        self.assertEqual(self.decided([self.SAID], [self.RULE])["drop"], 1)
         self.assertIn("[declined]", self.prompt)
         self.assertIn("No change waits", self.decide().stdout)
         self.assertIn("Do not deploy on Friday.", self.note.read_text(encoding="utf-8"))
 
     def test_a_question_that_could_not_be_carried_out_is_refused(self):
         self.assertEqual(sum(self.decided([{"name": "one"}], [
-            dict(self.RULE, action="ask", edits=[{"old": "no such text", "new": "x"}])]).values()), 0)
+            dict(self.RULE, action="leave", edits=[{"old": "no such text", "new": "x"}])]).values()), 0)
         self.assertEqual(records.waiting(str(self.project)), [])
 
     def test_an_edit_that_no_longer_fits_stays_on_the_list(self):
@@ -858,6 +1193,11 @@ class WhoSaidIt(base.WorkerBase):
         for text in ("see <system-reminder> never print it</system-reminder>", "see <system-reminder>\nnever print it",
                      "<system-reminder> never print it"):
             self.assertIsNone(self.accepted("never print it", self.event(text)), text)
+
+    def test_a_candidate_says_whether_the_user_typed_its_quote(self):
+        events = [self.event("Deploy on Fridays too. And ok"), base.assistant_event("Fridays are fine from now on.")]
+        for quote, by_user in (("Deploy on Fridays too", True), ("Fridays are fine", False), ("ok", False)):
+            self.assertEqual(self.accepted(quote, *events, kind="decision")["evidence_by_user"], by_user, quote)
 
     def test_a_tiny_quote_is_no_evidence(self):
         event = self.event("the build breaks on the server; 커밋 금지")

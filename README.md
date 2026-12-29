@@ -38,7 +38,7 @@ Hooks on four events and two skills. The two model calls get no tools and answer
 3. **Stop hook** — Counts this session's turns. Every 10th turn, and at the first turn end after the conversation was compacted, starts the background worker, which reads what is new once that is at least 6,000 characters. Claude is not interrupted and nothing is printed. Each session keeps its own count. (With `SCRIBE_AUTO_NOTES=0` it injects a `[SCRIBE] Reflect...` prompt instead, and Claude records in the conversation.)
 4. **Background worker** — The Stop hook above and the `PreCompact` and `SessionEnd` hooks (a closed session, `/clear`) start `scripts/extract_worker.py` detached and return at once, so a session is never blocked or broken by it. It works in two steps, each a headless Claude without tools, MCP servers or any of your settings:
    - **Extract.** It reads only what is new since its bookmark for this conversation (`.scribe/cursors/<session>.json`: transcript path and position) and lists candidate lessons, each with a verbatim quote. Plain code checks every quote against the transcript; for a preference it must be in what you typed yourself, not in Claude's answer, a pasted text or a program's notice.
-   - **Decide.** It compares the candidates with the closest existing records, the memory index and the CLAUDE.md files, and answers for each: drop it, correct an existing record, write a new one, or ask you. Many are dropped, mostly because they are already recorded. Plain code checks the answer and does the writing (see [What it may change](#what-it-may-change)). Every decision, drops included, is logged in `.scribe/auto_notes.jsonl`. When the code refuses an answer, the next try sees why, and the record it was about. A candidate that three tries could not settle stays in `.scribe/pending/`; session start mentions it once a day until `/scribe-review` has dealt with it.
+   - **Decide.** It compares the candidates with the closest existing records, the memory index and the CLAUDE.md files, and answers for each: drop it, correct an existing record, write a new one, leave a contradiction it cannot settle, or propose a line for CLAUDE.md. Many are dropped, mostly because they are already recorded. Plain code checks the answer and does the writing (see [What it may change](#what-it-may-change)). Every decision, drops included, is logged in `.scribe/auto_notes.jsonl`. When the code refuses an answer, the next try sees why, and the record it was about. A candidate that three tries could not settle stays in `.scribe/pending/`; session start mentions it once a day until `/scribe-review` has dealt with it.
 
    The bookmark is set when a conversation starts and moves only after a clean run. So whatever was missed (a killed session, no network, a usage limit) is found later: when another conversation in the same project starts, or its worker runs, the transcript is longer than the bookmark says, and the worker reads on from there. The last bit of a conversation that was written to within 10 minutes waits, since it may still be running.
 
@@ -51,8 +51,8 @@ Hooks on four events and two skills. The two model calls get no tools and answer
 |---|---|---|
 | Memory of the project | new entries and corrections, only with your own words quoted next to them | |
 | Project and shared notes | new notes and corrections | |
-| A rule that forbids something, or a line that quotes you | | any change |
-| More than half of a longer record | | removing it |
+| A rule that forbids something, or a line that quotes you | replaced only when your own newer words say otherwise; else it stays, and you are told | |
+| More than half of a longer record | stays, and you are told, unless your newer words replace a rule in it | |
 | The project's CLAUDE.md / AGENTS.md | | every line |
 | The global `~/.claude/CLAUDE.md` | never | never |
 
@@ -60,7 +60,9 @@ Hooks on four events and two skills. The two model calls get no tools and answer
 - Rules and quotes are recognised by their usual wordings ("never", "do not", "금지", "禁止", …; a quotation next to a date or to the word "user"), most of them in English, Korean, Japanese and Chinese. In any other wording the worker is told to leave them alone, but no code makes sure.
 - A new note never overwrites a file, and text that looks like a credential is not written.
 - Only conversations held on this computer count. A bookmark or a candidate that came along with a repository is ignored.
-- What needs your yes is shown at the next session start, once a day for up to a week. `python3 scripts/scribe.py --project <dir> decide` lists it; `--accept 1,2` carries it out and `--drop 3` declines it for good.
+- When something new contradicts a record, the worker settles it without asking: a fact by what the evidence shows, a rule or a decision by your latest words. When neither settles it, the record stays as it is, and Claude says so once, in one line. You need not answer.
+- A line for CLAUDE.md is shown at the next session start, once a day for up to a week, until you say yes or no.
+- `python3 scripts/scribe.py --project <dir> decide` lists both kinds; `--accept 1,2` carries a change out and `--drop 3` declines it for good.
 - The worker does not check its text against your code, so what it writes in notes carries `verified: false`.
 
 ---
@@ -130,7 +132,7 @@ When scribe runs in any project, it creates:
     ├── cursors/*.json   ← the worker's bookmark per session (transcript path + byte offset)
     ├── pending/*.json   ← candidate notes not yet decided on
     ├── pending_told     ← empty; its date is the day session start last mentioned the unsettled ones
-    ├── decisions.json   ← changes that wait for your yes, and the ones you declined
+    ├── decisions.json   ← lines that wait for your yes, records left as they are, and what you declined
     ├── history/         ← originals of the records the worker changed (the last 20 of each)
     ├── auto_notes.jsonl ← what the background worker wrote, changed or dropped, and why
     └── worker.lock      ← PID lock so one extraction worker runs per project
@@ -165,7 +167,7 @@ Up to 0.9.0 this page gave three lines starting with `.scribe/`; with those, git
 
 `SCRIBE_CURATOR_MODEL` (default `sonnet`) — model that decides where each candidate goes.
 
-`SCRIBE_AUTO_NOTES` (default `1`, automatic) — the background worker records without asking, except for what [needs your yes](#what-it-may-change). `0` stops it at the candidates: Claude then asks and records in the conversation.
+`SCRIBE_AUTO_NOTES` (default `1`, automatic) — the background worker records without asking, except for [a line in CLAUDE.md](#what-it-may-change). `0` stops it at the candidates: Claude then asks and records in the conversation.
 
 `SCRIBE_WORKER_TIMEOUT` (default `120`) — seconds before the `claude -p` call that reads a conversation is abandoned; the bookmark stays in place, and the call is repeated at growing intervals, up to six times. The call that decides about the notes gets at least 300 seconds and is tried again with the next conversation.
 
