@@ -2,6 +2,25 @@
 
 [한국어](CHANGELOG.ko.md) (from 0.9.1)
 
+## [0.11.1] - 2026-12-31
+
+**scribe also learns from what you write in a Claude project, and what it learns in a session without a folder is found by later sessions.**
+
+### What was wrong
+
+- In a session that is a thread of a Claude project, your messages arrive through the project, and scribe took them for a program's notice. What you asked for or corrected there was not recorded.
+- The Claude app gives a session without a folder one of its own and deletes it with the session. Notes and preferences written there reached no other session.
+
+### How it is fixed
+
+- Your messages in a project count as your words. What the project's Claude, other threads or other members write still does not, nor does text that only looks like a project message.
+- A message that reaches several threads leads to one record, not to one in each.
+- A session without a folder records in the shared notes. They quote you only when nothing personal is in your words; otherwise the note says that you asked for it, and when.
+
+### How to update
+
+In a terminal, run `claude plugin marketplace update` and then `claude plugin update scribe@scribe`. In a session that is open, `/reload-plugins` loads it. Notes that earlier versions wrote in such folders stay there. On a Mac they are in `~/Library/Application Support/Claude/scratch-workspaces/`, under `.scribe/knowledge/` of each session: move those you want to keep to `~/.claude/scribe/shared/` before you delete the session.
+
 ## [0.11.0] - 2026-12-29
 
 **When something new contradicts an old record, scribe settles it instead of asking you.**

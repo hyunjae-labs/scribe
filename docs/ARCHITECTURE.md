@@ -169,6 +169,22 @@ Notes are kept outside the conversation, by an incremental worker:
   read as `user:` too. Blocks
   inside a typed turn that the person did not type (reminders, command output,
   an IDE selection, a paste) do not count as their words either.
+- **Claude projects** — a session that is a thread of a Claude project gets its
+  messages through the project, in a wrapper that says who wrote what. Claude Code
+  marks such a turn as not typed, so the wrapper is read only when these marks of
+  its own are there (`origin`, `promptSource`, `hostSaysNotTyped`, `textNotTyped`);
+  the same text in a typed message, an SDK call, a schedule or a message from
+  another session is not. Inside, only the messages of the person become `user:`
+  turns: a message that is passed on (`cited`) when its author is a user without a
+  name, since a project of several people names them, and a direct one (`message`)
+  when its author id is that of the account signed in here (`oauthAccount` in
+  `.claude.json`; the id is the account's UUID in base 58). The rest of the wrapper
+  stays `automatic:`. The text inside is escaped, so no message can pose as another.
+- **One message, one record** — a project shows a message to several threads, and
+  to the same one again as context. Each has an id. Within a slice it is read once,
+  and a candidate that quotes a message something was already drawn from is dropped
+  (`<config>/scribe/project_messages.txt`: message id, session and offset, so that
+  a slice that is read again after a failure keeps its candidates).
 - **Deterministic gate (no LLM)** — a candidate is accepted only when a
   non-empty `evidence_quote` is a literal substring of the extracted
   transcript slice (whitespace-normalised only; fabricated quotes are
@@ -222,6 +238,14 @@ Notes are kept outside the conversation, by an incremental worker:
   Claude to tell the user, once a day.
   `SCRIBE_AUTO_NOTES=0` stops before this step and restores the in-session
   reflect prompt.
+- **No project folder** — the Claude app gives a session that is started without a
+  folder one of its own (`Claude/scratch-workspaces/…`) and deletes it with the
+  session. There the prompt offers only the shared notes, and the code refuses
+  project notes, memory and lines for CLAUDE.md. A wish of the user stands in a
+  shared note with its date, `(user, <date>: asked for this)`, which keeps it from
+  giving way to anything but newer words of the user. The quote takes its place only
+  when the answer says that nothing personal is in it and the code finds no address
+  or long number.
 - **Memory folder** — Claude Code's auto memory of the project:
   `<config>/projects/<name>/memory/`, where `<name>` is the path of the main
   checkout (its worktrees and subfolders share it) with every character that is

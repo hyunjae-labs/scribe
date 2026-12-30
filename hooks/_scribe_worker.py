@@ -35,6 +35,8 @@ import shutil
 import subprocess
 import sys
 import time
+import uuid
+from xml.etree import ElementTree
 
 import _scribe_core as core
 
@@ -326,16 +328,102 @@ def _from_a_person(event):
 
 
 def _queued(event):
-    """What the user typed while Claude was at work, as an ordinary user event, or None. Claude
-    Code stores it as an attachment; the same kind also brings notices, so it must say that a
-    person wrote it."""
+    """What came in while Claude was at work, as an ordinary user event, or None. Claude Code
+    stores it as an attachment; the same kind also brings notices, so it must say that a
+    person wrote it, or that it is from a Claude project."""
     a = event.get("attachment")
     if not isinstance(a, dict) or a.get("type") != "queued_command":
         return None
     marks = {k: a[k] for k in ("origin", "hostSaysNotTyped", "textNotTyped", "promptSource", "isMeta") if k in a}
     event = dict(event, type="user", message={"content": a.get("prompt")}, **marks)
     origin = event.get("origin")
-    return event if (origin.get("kind") if isinstance(origin, dict) else origin) == "human" else None
+    if (origin.get("kind") if isinstance(origin, dict) else origin) == "human" or _sent_by_project(event):
+        return event
+    return None
+
+
+# A session that is a thread of a Claude project gets its messages from there, wrapped in one of
+# these, with who wrote what: the person, the project's own Claude or another thread.
+_PROJECT = ("relay", "project_claude_message", "wake")
+_BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+
+
+def _sent_by_project(event):
+    """Whether Claude Code itself marked this user turn as put in by a Claude project. The marks
+    are not part of the text: the same words in a typed message, an SDK call, a schedule or a
+    message from another session carry others."""
+    origin = event.get("origin") or {}
+    if not isinstance(origin, dict) or event.get("isSidechain") or not event.get("textNotTyped"):
+        return False
+    if origin.get("subkind") == "projects-relay":
+        return True
+    if not event.get("hostSaysNotTyped"):
+        return False
+    return event.get("promptSource") == "system" if not origin \
+        else (origin.get("kind"), event.get("promptSource")) == ("human", "sdk")
+
+
+def _account():
+    """The id under which a Claude project shows the account that is signed in here, or ""."""
+    folder = os.environ.get("CLAUDE_CONFIG_DIR")
+    path = os.path.join(os.path.expanduser(folder), ".claude.json") if folder \
+        else os.path.expanduser(os.path.join("~", ".claude.json"))
+    try:
+        with open(path, encoding="utf-8") as f:
+            left = uuid.UUID(json.load(f)["oauthAccount"]["accountUuid"]).int
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return ""
+    digits = ""
+    while left:
+        left, digit = divmod(left, 58)
+        digits = _BASE58[digit] + digits
+    return "user_01" + digits.rjust(22, "1")
+
+
+def _is_the_user(element):
+    """Whether a message of a project is by the person whose computer this is. A project of
+    several people names the writer of a message that is passed on; whoever it is, a name
+    proves nothing, so such words do not count as the user's."""
+    if element.tag == "cited":
+        return element.get("author") == "user" and element.get("name") is None
+    return element.tag == "message" and element.get("from") == "human" and element.get("trust") == "principal" \
+        and bool(element.get("author-id")) and element.get("author-id") == _account()
+
+
+def project_turns(event):
+    """[(role, text, time, message id)] of a turn that a Claude project put in, or None when it is
+    not one. The person's messages are "user", with the id under which the project shows the same
+    message again; all the rest is "automatic". Text inside them is escaped, so a message cannot
+    pose as another one; what is not exactly one such element is no message of a project."""
+    if not _sent_by_project(event):
+        return None
+    text = _plain_text(event).strip()
+    if not text.startswith(tuple("<" + tag for tag in _PROJECT)):  # so nothing can declare entities before it
+        return None
+    try:
+        root = ElementTree.fromstring(re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]", "", text))
+    except ElementTree.ParseError:
+        return None
+    if root.tag not in _PROJECT:
+        return None
+    out = []
+
+    def add(role, words, when="", message=""):
+        words = "\n".join(line.strip() for line in words.strip().splitlines())
+        if words:
+            out.append((role, _shortened(words) if len(words) > MAX_TURN_CHARS else words, when, message))
+
+    def walk(element):
+        if element.tag in ("cited", "message") and element.get("id") and _is_the_user(element):
+            add("user", "".join(element.itertext()), element.get("at") or element.get("sent-at") or "", element.get("id"))
+        else:
+            add("automatic", element.text or "")
+            for child in element:
+                walk(child)
+                add("automatic", child.tail or "")
+
+    walk(root)
+    return out
 
 
 def _is_repeat(event, new_turns, turns, queued):
@@ -352,6 +440,34 @@ def _is_repeat(event, new_turns, turns, queued):
         queued.remove(said[0])
         return True
     return False
+
+
+def _plain_text(event):
+    """The text blocks of a turn, without tool calls, results and images."""
+    message = event.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    parts = []
+    if isinstance(content, str):
+        parts.append(content)
+    elif isinstance(content, list):
+        for item in content:
+            if isinstance(item, dict) and item.get("type") == "text" \
+                    and isinstance(item.get("text"), str):
+                parts.append(item["text"])
+    text = "\n".join(p.strip() for p in parts if p.strip())
+    return _encodable(text.replace("\x00", ""))
+
+
+def _read_event(event):
+    """[(role, text, time, message id)] of one parsed transcript line; only what a person wrote in
+    a Claude project has a message id."""
+    if not isinstance(event, dict):
+        return []
+    turn = _queued(event) if event.get("type") == "attachment" else event
+    sent = project_turns(turn) if turn and turn.get("type") == "user" else None
+    if sent is None:
+        sent = [(role, text, "", "") for role, text in extract_turns(event)]
+    return [(role, text, when or event.get("timestamp"), message) for role, text, when, message in sent]
 
 
 def extract_turns(event):
@@ -372,20 +488,7 @@ def extract_turns(event):
     role = event.get("type")
     if role not in ("user", "assistant"):
         return []
-    message = event.get("message")
-    if not isinstance(message, dict):
-        return []
-    content = message.get("content")
-    parts = []
-    if isinstance(content, str):
-        parts.append(content)
-    elif isinstance(content, list):
-        for item in content:
-            if isinstance(item, dict) and item.get("type") == "text" \
-                    and isinstance(item.get("text"), str):
-                parts.append(item["text"])
-    text = "\n".join(p.strip() for p in parts if p.strip())
-    text = _encodable(text.replace("\x00", ""))
+    text = _plain_text(event)
     if not text:
         return []
     if len(text) > MAX_TURN_CHARS:  # what the user typed stands before or after a long paste
@@ -460,16 +563,17 @@ def read_new_turns(transcript_path, offset, max_chars=MAX_TEXT_CHARS,
     with ``reset`` set. A line over ``max_line_bytes`` is skipped unparsed. A last line without
     its newline is still being written and is left for the next run, so the
     cursor only ever lands between complete lines.
-    Returns a dict: ok, reset, new_offset, turns, dates (one per turn), text, lines.
+    Returns a dict: ok, reset, new_offset, turns, dates (one per turn), said (the words the
+    person wrote in a Claude project, by message id), text, lines.
     """
     try:
         size = os.path.getsize(transcript_path)
         f = open(transcript_path, "rb")
     except OSError:
-        return {"ok": False, "reset": False, "new_offset": offset, "turns": [], "dates": [],
+        return {"ok": False, "reset": False, "new_offset": offset, "turns": [], "dates": [], "said": {},
                 "text": "", "lines": 0}
     reset = False
-    turns, dates, queued = [], [], []
+    turns, dates, queued, said = [], [], [], {}
     chars = 0
     lines_used = 0
     with f:
@@ -495,18 +599,21 @@ def read_new_turns(transcript_path, offset, max_chars=MAX_TEXT_CHARS,
                 event = json.loads(raw.decode("utf-8", "replace"))
             except (ValueError, RecursionError):
                 event = None
-            new_turns = extract_turns(event)
-            if new_turns and _is_repeat(event, new_turns, turns, queued):
-                new_turns = []
+            found = [t for t in _read_event(event) if t[3] not in said]  # a project shows a message again as context
+            new_turns = [(role, text) for role, text, _, _ in found]
+            if new_turns and not any(message for _, _, _, message in found) \
+                    and _is_repeat(event, new_turns, turns, queued):
+                found = new_turns = []
             add = sum(len(role) + len(text) + 2 for role, text in new_turns)
             if turns and chars + add > max_chars:
                 break  # char cap: leave this line for the next run
             turns.extend(new_turns)
-            dates.extend(_local_date(event.get("timestamp")) for _ in new_turns)
+            dates.extend(_local_date(when) for _, _, when, _ in found)
+            said.update((message, " ".join(own_words([(role, text)]))) for role, text, _, message in found if message)
             chars += add
             consumed_to = f.tell()
             lines_used += 1
-    return {"ok": True, "reset": reset, "new_offset": consumed_to, "turns": turns, "dates": dates,
+    return {"ok": True, "reset": reset, "new_offset": consumed_to, "turns": turns, "dates": dates, "said": said,
             "text": format_turns(turns), "lines": lines_used}
 
 
@@ -650,8 +757,44 @@ def check_answer(answer, read, project):
             rejected.append(reason)
         else:
             record["date"] = quote_date(record["evidence_quote"], read)
+            quote = _norm_ws(record["evidence_quote"])
+            message = next((m for m, words in read["said"].items() if quote in words), "") \
+                if record["evidence_by_user"] else ""
+            if message:
+                record["message"] = message
             accepted.append(record)
     return accepted, rejected
+
+
+def _used_file():
+    return os.path.join(core.config_dir(), "scribe", "project_messages.txt")
+
+
+def first_use(session_id, offset, records):
+    """The records without those whose quote is from a project message that something was drawn
+    from before. A Claude project shows one message to several sessions, and to the same one again
+    later; each of them would write the same note. Only a slice that is read a second time, after
+    a failure, may use its messages again."""
+    if not any(r.get("message") for r in records):
+        return records
+    here, path = "%s@%d" % (_safe_sid(session_id), offset), _used_file()
+    lock = path[:-len(".txt")] + ".lock"
+    held = wait_lock(lock)  # goes on without it: the next step compares with the notes that are there
+    try:
+        used = {}
+        if os.path.exists(path):
+            with open(path, encoding="utf-8") as f:
+                used = dict(line.split(None, 1) for line in f.read().splitlines() if len(line.split()) == 2)
+        keep = [r for r in records if used.get(r.get("message"), here) == here]
+        new = dict.fromkeys(r["message"] for r in keep if r.get("message") and r["message"] not in used)
+        with open(path, "a", encoding="utf-8") as f:
+            f.writelines("%s %s\n" % (message, here) for message in new)
+        return keep
+    except (OSError, ValueError):
+        return records
+    finally:
+        if held:
+            release_lock(lock)
 
 
 # ---------------------------------------------------------------- pending files
@@ -984,7 +1127,10 @@ def _process_slice(project, sid, tpath, runner, model, wait=False):
         accepted, rejected = check_answer(answer, read, project)
     except Exception as e:  # not JSON, or something in it that no check foresaw
         return failed("bad_answer", "unusable answer: %s" % e, MAX_TIMEOUTS // MAX_BAD_ANSWERS)
-    saved = None
+    saved, answered = None, len(accepted)
+    accepted = first_use(sid, offset, accepted)
+    if answered > len(accepted):
+        rejected += ["from a project message that was used before"] * (answered - len(accepted))
     if accepted:
         if is_own_transcript(tpath):
             remember_transcript(tpath)

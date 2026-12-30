@@ -42,6 +42,7 @@ MAX_INDEX_CHARS = 25000 # of the memory index: a cut one makes the model write t
 MAX_BODY_CHARS = 4000   # of one written record or addition
 MAX_LINE_CHARS = 300    # of one line for CLAUDE.md
 TYPES = ("pitfall", "technique", "decision")
+NOT_HERE = "this conversation has no project folder: use scope shared, or drop"
 ACTIONS = ("new", "edit", "ask", "leave", "drop")
 
 PROMPT = """You keep the records of a coding assistant. Below are candidates that a small model extracted from finished conversations, with the existing records closest to them. Decide what happens to each candidate. Nobody reviews your answer, so when in doubt, drop.
@@ -89,6 +90,13 @@ Return ONLY a strict JSON array (no prose, no markdown fence) that covers every 
 
 NO_MEMORY = ("This project has no memory folder: never use scope memory. A lasting preference goes to "
              "claude_md, or is dropped.")
+
+NO_FOLDER = ("This conversation has no project folder: never use scope memory or project, nor claude_md. What later "
+             "sessions need goes to shared, also a lasting preference of the user and what is about one of the user's "
+             "projects; name that project in the description and in the body. Drop what matters only in this "
+             "conversation. When a new or edited record rests on a \"preference\", the date is added for you, and the "
+             "user's words too if you say \"quote\": true; say so only when these words name no person and hold "
+             "nothing personal.")
 
 
 def enabled():
@@ -175,7 +183,7 @@ def context(project, memory, cands):
             index = ""
         parts.append("\n# Memory index of this project\n%s\n" % (_shorten(index, cands, MAX_INDEX_CHARS) or "(empty)"))
     else:
-        parts.append("\n# Memory\n%s\n" % NO_MEMORY)
+        parts.append("\n# Memory\n%s\n" % (NO_FOLDER if core.is_throwaway(project) else NO_MEMORY))
     for label, text in records.rule_texts(project):
         if text.strip():
             parts.append("\n# Rules sessions already read: %s\n%s\n" % (label, _shorten(text, cands, MAX_RULES_CHARS)))
@@ -222,6 +230,7 @@ class _Batch:
     def __init__(self, dirs, memory, shown, batch):
         self.dirs, self.memory, self.shown, self.batch = dirs, memory, shown, batch
         self.today = time.strftime("%Y-%m-%d")
+        self.throwaway = core.is_throwaway(dirs.project)
 
 
 def _own_words(picked):
@@ -230,6 +239,19 @@ def _own_words(picked):
         if cand.get("type") == "preference" and cand.get("evidence_verified") and cand.get("evidence_quote"):
             return str(cand["evidence_quote"]), str(cand.get("date") or time.strftime("%Y-%m-%d"))
     return None
+
+
+def _shown(d, words):
+    """The user's (quote, date) as a shared note may hold it, which every session reads: without
+    the quote unless the answer says that nothing personal is in it, and no number or address is."""
+    return (words[0] if d.get("quote") is True and not records.PERSONAL.search(words[0]) else None), words[1]
+
+
+def _wish(b, d, picked):
+    """What to put behind a wish of the user in a shared note, or None. Wishes go to the memory;
+    only a conversation without a project folder has none and keeps them there."""
+    own = _own_words(picked) if b.throwaway else None
+    return _shown(d, own) if own else None
 
 
 def _said(picked):
@@ -323,6 +345,8 @@ def _write_new(b, d, picked):
     body, desc = str(d.get("body") or "").strip(), records.one_line(d.get("description"))
     if len(body) > MAX_BODY_CHARS:
         raise ValueError("the body is longer than %d characters" % MAX_BODY_CHARS)
+    if b.throwaway and d.get("scope") != "shared":
+        raise ValueError(NOT_HERE)
     if d.get("scope") == "memory":
         own = _own_words(picked)
         if not b.memory or not own:
@@ -335,6 +359,9 @@ def _write_new(b, d, picked):
         raise ValueError("a note needs scope shared or project, a name, a description and a body")
     if records.is_reserved(slug):
         raise ValueError("%s.md is no name for a note; take another" % slug)
+    wish = _wish(b, d, picked)
+    if wish:
+        body = records.put_words(body, "", wish) or body
     if records.SECRET.search(desc + "\n" + body):
         raise ValueError("looks like it holds a credential")
     if any(os.path.exists(os.path.join(f, slug + ".md")) for f in (b.dirs.shared, b.dirs.knowledge)):
@@ -387,6 +414,8 @@ def _carry_out(b, d, picked, reason):
     if action == "new":
         return "new", _write_new(b, d, picked), {}
     if action == "claude_md":
+        if b.throwaway:
+            raise ValueError(NOT_HERE)
         line = records.one_line(d.get("line"))
         if not line or len(line) > MAX_LINE_CHARS:
             raise ValueError("not one line of at most %d characters" % MAX_LINE_CHARS)
@@ -407,7 +436,8 @@ def _carry_out(b, d, picked, reason):
     described, lifted = _description_rule(b, d, path) if action == "edit" else ("", None)
     goes = [described] if lifted else []
     try:  # a change that is left must fit too, or the user's yes could not be carried out
-        extra = {"original": records.change_record(b.dirs, item, dry_run=action == "leave", replaces=goes)}
+        extra = {"original": records.change_record(b.dirs, item, dry_run=action == "leave", replaces=goes,
+                                                   words=_wish(b, d, picked))}
         if goes:
             extra["overrides"] = goes
     except records.NeedsUser as e:
@@ -422,11 +452,13 @@ def _carry_out(b, d, picked, reason):
             raise ValueError("the description forbids something or quotes the user too. If it states the rule that "
                              "goes, give a new one and name the old one in overrides; if it still holds, repeat it as "
                              "the description: %s" % described)
-        if item.get("quote"):
+        if b.throwaway:
+            backing = {rule: _shown(d, words) for rule, words in backing.items()}
+        elif item.get("quote"):
             item["quote"], item["date"] = max(backing.values(), key=lambda words: words[1])
         item = _quote_anew(item, backing, item["record"].startswith("memory/"))
         extra = {"overrides": e.rules + goes,
-                 "original": records.change_record(b.dirs, item, replaces=e.rules + goes)}
+                 "original": records.change_record(b.dirs, item, replaces=e.rules + goes, words=_wish(b, d, picked))}
     if action == "leave":
         return _list(b, item, reason, "leave"), path, {}
     try:
@@ -512,11 +544,12 @@ def curate(project, runner=None, model=None):
         batch = queue(project)[:BATCH]
         if not batch:
             break
-        memory = records.memory_dir(project)
+        throwaway = core.is_throwaway(project)
+        memory = "" if throwaway else records.memory_dir(project)
         cands = [c for _, _, c, _ in batch]
         notes = cli.load(dirs, memory=memory)
         superseded = core.superseded(notes)  # nobody reads them any more
-        notes = [n for i, n in enumerate(notes) if i not in superseded]
+        notes = [n for i, n in enumerate(notes) if i not in superseded and not (throwaway and n["scope"] != "shared")]
         close = cli.similar_notes(cands, notes)
         for cand, near in zip(cands, close):  # and what a refused answer was about, which may not have been shown
             asked = {str(r.get("record")).rpartition("/")[2] for r in cli.refusals(cand)}

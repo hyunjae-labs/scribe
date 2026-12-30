@@ -36,6 +36,14 @@ class Dirs:
         return path
 
 
+def is_throwaway(project):
+    """Whether the Claude app made this folder for a single session that was started without one,
+    such as a thread of a Claude project. It is deleted with the session, and no other session
+    reads the notes or the memory of it."""
+    parts = os.path.realpath(str(project)).replace("\\", "/").split("/")
+    return ("Claude", "scratch-workspaces") in zip(parts, parts[1:])
+
+
 def config_dir():
     """Claude Code's own folder."""
     return os.path.expanduser(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join("~", ".claude"))
