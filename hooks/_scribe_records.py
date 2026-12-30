@@ -53,6 +53,9 @@ SECRET = re.compile(
     r"(?![\"'`]?(?i:required|expired|missing|invalid|unknown|optional|refresh|manage[dr]|rejected|revoked|changed|default"
     r"|hidden|redacted|disabled|enabled|stored|needed|string|ed25519)(?![^\s.,;)\"'`}\]]))[\"'`]?[^\s\"'`<{$]{6,}")
 
+# An e-mail address, or a number as long as those of phones, cards, accounts and passports; a date is none.
+PERSONAL = re.compile(r"[\w.+-]+@[\w-]+\.\w|(?<![\d-])(?!\d{4}-\d\d-\d\d(?!\d))(?:\d[ .-]?){7,}|\b[A-Z]{1,2}\d{6,}")
+
 # Text that forbids something, or that holds the user's own words (a quotation next to a
 # date or to a mention of the user), in the common wordings: "the call never returned" is
 # a fact that may be corrected, "never call it" is a rule. The prompt asks the model to
@@ -467,7 +470,10 @@ def _removes_most(old, new, besides=()):
 
 
 def _backing(quote, date):
-    """The user's words, as they stand behind a rule on the same line."""
+    """The user's words, as they stand behind a rule on the same line; without a quote, only that
+    the user said it. Both keep the rule from giving way to anything but newer words of the user."""
+    if not quote:
+        return " (user, %s: asked for this)" % date
     quote = one_line(quote)
     if len(quote) > MAX_QUOTE:
         quote = quote[:MAX_QUOTE - 1].rstrip() + "…"
@@ -475,6 +481,8 @@ def _backing(quote, date):
 
 
 def has_words(text, words):
+    if not words[0]:
+        return _backing(*words).strip() in one_line(text)
     return '"%s' % one_line(words[0])[:MAX_QUOTE - 1] in one_line(text)
 
 
@@ -554,7 +562,7 @@ def edit_record(path, history, edits, add="", fields=None, words=None, agreed=Fa
     if not edits and not add:
         raise ValueError("nothing to change")
     if SECRET.search("\n".join([e["new"] for e in edits] + [add] + [str(v) for v in fields.values()]
-                               + [str(words[0]) if words else ""])):
+                               + [str(words[0] or "") if words else ""])):
         raise ValueError("looks like it holds a credential")
     new = _edited(body, edits, add, words)
     if not new.strip():
@@ -863,10 +871,12 @@ def record_path(dirs, record):
     return scope, path
 
 
-def change_record(dirs, item, agreed=False, dry_run=False, replaces=()):
-    """Carry out one change of a record, as the curator puts it. Returns the kept original."""
+def change_record(dirs, item, agreed=False, dry_run=False, replaces=(), words=None):
+    """Carry out one change of a record, as the curator puts it. Returns the kept original.
+    ``words``, the user's (quote, date), are for a note; a memory gets the quote of the item."""
     scope, path = record_path(dirs, item.get("record"))
-    words = (item["quote"], item.get("date") or "?") if scope == "memory" and item.get("quote") else None
+    if scope == "memory":
+        words = (item["quote"], item.get("date") or "?") if item.get("quote") else None
     return edit_record(path, history_dir(dirs, scope), item.get("edits") or [], item.get("add") or "",
                        item.get("fields"), words, agreed, dry_run, dirs.project, replaces)
 
