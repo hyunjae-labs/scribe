@@ -16,6 +16,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 HOOKS = ROOT / "hooks"
@@ -178,6 +179,16 @@ class SessionStartLists(Folders):
             self.assertEqual((project.count(self.HOW_TO), shared.count(self.HOW_TO)),
                              (int(here), int(has_shared and not here)), (has_note, has_map, has_shared))
             self.assertEqual((bool(project), bool(shared)), (here, has_shared))
+
+    def test_lore_is_named_only_where_it_is(self):
+        note(self.knowledge, "deploy-gate", "deploy only through the gate")
+        db = self.project / "lore.db"
+        for there in (False, True):
+            if there:
+                db.write_bytes(b"")
+            with mock.patch.dict(os.environ, LORE_DB=str(db)):
+                text = self.context()
+            self.assertEqual((text.count("lore"), text.count(catalog.LORE)), (int(there), int(there)))
 
     def test_no_output_is_longer_than_claude_code_shows(self):
         rng = random.Random(10)

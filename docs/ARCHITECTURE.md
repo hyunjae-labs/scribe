@@ -104,6 +104,9 @@ map): it holds the distilled current truth. Escalate to **lore** only when:
 - **the user asks about a past conversation or event** ("what did we decide or
   try last time?").
 
+The text at session start says the first two in one sentence, only on a computer
+where lore's database exists.
+
 When a `lore` lookup surfaces a durable rule or a changed decision, promote it
 back into `scribe` as a note, with `supersedes:` when it replaces an older one.
 The link stays one-way: scribe cites lore by `source:`; lore never depends on
