@@ -372,7 +372,6 @@ def lint(dirs):
 
 # ---------------------------------------------------------------- verify
 
-LORE_DB = os.path.join("~", ".lore", "lore.db")
 LORE_URI = re.compile(r"^lore://([^\s/?#]+)/(\d+)$")
 LINE_SUFFIX = re.compile(r"^(.*?):(\d+)(?:-(\d+)|:\d+)?$")  # :line, :start-end or :line:column
 ANCHOR = re.compile(r"(?<=\S)#\S*$")
@@ -477,7 +476,7 @@ def verify(dirs):
     when it is present. Free text, and a relative path in a shared note, which may mean
     any project, are skipped, not failures. Returns (report text, broken count)."""
     notes = load(dirs)
-    lore_db = os.path.expanduser(os.environ.get("LORE_DB") or LORE_DB)
+    lore_db = core.lore_db()
     sourced = [n for n in notes if str((n.get("meta") or {}).get("source") or "").strip()]
     rows, counts = [], {"ok": 0, "skipped": 0, "broken": 0}
     for n in sourced:

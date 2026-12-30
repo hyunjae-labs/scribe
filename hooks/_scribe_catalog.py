@@ -7,6 +7,7 @@ many shared notes there are, the project's keep their room. The two run at the s
 Each finds out from the files alone what it lists and which of them explains the notes.
 """
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -19,6 +20,9 @@ HOW_TO = ("## How to use the scribe notes\n"
           "with /scribe-search (or grep). "
           "Status claims (\"fixed\", \"works\", a version) date from `updated:`: check them against the code before "
           "acting on them. Correct a wrong one, set `updated:` to today, mark unchecked claims \"(unverified)\".")
+# Only where lore is: others would read in the answers that it is missing
+LORE = ("When they lack the answer or give a decision without the reason that is asked for, search the past "
+        "conversations with lore, if it is installed, before you answer that nothing was found. ")
 TITLES = {"project": "## scribe notes of this project", "shared": "## scribe notes shared by all projects"}
 
 
@@ -81,7 +85,9 @@ def load(dirs):
 def how_to(dirs, lists, scope):
     """The instructions, for the one output that has them: the project's if it has notes or a map."""
     in_project = bool(lists["project"][0] or (core.read_map(dirs.project) or ("", ""))[1])
-    return HOW_TO if in_project == (scope == "project") else ""
+    if in_project != (scope == "project"):
+        return ""
+    return HOW_TO.replace("Status claims", LORE + "Status claims", 1) if os.path.isfile(core.lore_db()) else HOW_TO
 
 
 def _line(note, width):

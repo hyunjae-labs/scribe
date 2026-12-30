@@ -705,9 +705,7 @@ def _load_scribe_cli():
 def check_source(value, project, lore_db=None):
     """('ok' | 'skipped' | 'broken', detail) using scribe.py's own rules."""
     scribe = _load_scribe_cli()
-    if lore_db is None:
-        lore_db = os.path.expanduser(os.environ.get("LORE_DB") or scribe.LORE_DB)
-    return scribe._check_source(str(value), project, lore_db)
+    return scribe._check_source(str(value), project, lore_db or core.lore_db())
 
 
 def verify_candidate(cand, slice_norm, project, lore_db=None, own=()):

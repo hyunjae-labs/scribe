@@ -49,6 +49,11 @@ def config_dir():
     return os.path.expanduser(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join("~", ".claude"))
 
 
+def lore_db():
+    """Where lore keeps the past conversations of this computer. Without lore there is no such file."""
+    return os.path.expanduser(os.environ.get("LORE_DB") or os.path.join("~", ".lore", "lore.db"))
+
+
 def _under(path, base):
     try:
         return os.path.commonpath([os.path.abspath(path), os.path.abspath(base)]) \

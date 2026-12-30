@@ -2,6 +2,22 @@
 
 [한국어](CHANGELOG.ko.md) (from 0.9.1)
 
+## [0.11.2] - 2026-12-31
+
+**When the notes do not have the answer, Claude now looks in your past conversations instead of only offering to.** This needs [lore](https://github.com/hyunjae-labs/lore). Without it nothing changes.
+
+### What was wrong
+
+- When no note had the answer, or a note gave a decision without its reason, a smaller model often answered that nothing was found, or that it could search with lore, and stopped there. Only the scribe-search skill said to go on with lore, and a session that did not open the skill never read that.
+
+### How it is fixed
+
+- On a computer with lore, the text that every session starts with now says it in one sentence. In a test with made-up projects, Claude Haiku 5.5 searched the conversations in 12 of 12 runs that needed it, up from 5, and in none of the 12 that did not.
+
+### How to update
+
+In a terminal, run `claude plugin marketplace update` and then `claude plugin update scribe@scribe`. In a session that is open, `/reload-plugins` loads it.
+
 ## [0.11.1] - 2026-12-31
 
 **scribe also learns from what you write in a Claude project, and what it learns in a session without a folder is found by later sessions.**
